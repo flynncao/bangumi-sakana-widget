@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name  Bangumi Sakana Widget
-// @version 0.0.3
+// @version 0.0.4
 // @description Introduce Sakana-Widget to Bangumi!
 // @author Flynn Cao
 // @updateURL  https://github.com/flynncao/bangumi-sakana-widget/raw/main/index.user.js
@@ -24,11 +24,13 @@
   const STORAGE_KEYS = {
     muted: `${NAMESPACE}_muted`,
     displayMode: `${NAMESPACE}_displayMode`,
+    collapsed: `${NAMESPACE}_collapsed`,
   }
 
   const DEFAULT_SETTINGS = {
     muted: false,
-    displayMode: '1', // '0' for always hide, '1' for hide on mobile, '2' for show on all devices
+    displayMode: '1', // '0' for always hide, '1' for compact launcher on mobile, '2' for always show
+    collapsed: false, // persisted collapse state when user closes the widget
   }
 
   const MUTE_ICONS = {
@@ -37,6 +39,9 @@
     muted:
       '<svg class="sakana-widget-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" xmlns="http://www.w3.org/2000/svg"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><line x1="23" y1="9" x2="17" y2="15"></line><line x1="17" y1="9" x2="23" y2="15"></line></svg>',
   }
+
+  const MOBILE_WIDGET_SIZE = 132
+  const DESKTOP_WIDGET_SIZE = 200
 
   function setLocalStorageKey(key, value) {
     try {
@@ -77,9 +82,41 @@
   const userSettings = {
     muted: Boolean(await getStorageKey('muted')),
     displayMode: String(await getStorageKey('displayMode')),
+    collapsed: Boolean(await getStorageKey('collapsed')),
   }
 
+  let mobileExpanded = false
   let widgetInstance = null
+
+  function isMobileViewport() {
+    return Boolean(mediaQueryResult && mediaQueryResult.matches)
+  }
+
+  function computeVisibility() {
+    const mobile = isMobileViewport()
+    if (userSettings.displayMode === '0' || userSettings.collapsed) {
+      return {
+        widgetVisible: false,
+        mobileLauncherVisible: false,
+        dockRestoreVisible: true,
+        mobileMode: mobile,
+      }
+    }
+    if (mobile && userSettings.displayMode === '1' && !mobileExpanded) {
+      return {
+        widgetVisible: false,
+        mobileLauncherVisible: true,
+        dockRestoreVisible: false,
+        mobileMode: true,
+      }
+    }
+    return {
+      widgetVisible: true,
+      mobileLauncherVisible: false,
+      dockRestoreVisible: false,
+      mobileMode: mobile,
+    }
+  }
 
   function collectWidgetAudioElements() {
     const audioSet = new Set()
@@ -99,7 +136,7 @@
     if (!audio || audio.__sakanaMuteGuardAttached) return
     if (typeof audio.addEventListener === 'function') {
       audio.addEventListener('play', () => {
-        if (userSettings.muted) {
+        if (userSettings.muted || userSettings.collapsed) {
           audio.muted = true
           audio.volume = 0
           if (typeof audio.pause === 'function') {
@@ -112,7 +149,7 @@
   }
 
   function applyMuteState(muted) {
-    const isMuted = Boolean(muted)
+    const isMuted = Boolean(muted) || Boolean(userSettings.collapsed)
     for (const audio of collectWidgetAudioElements()) {
       attachAudioGuard(audio)
       audio.muted = isMuted
@@ -130,13 +167,13 @@
     }
   }
 
-  function patchWidgetAudio(instance) {
-    if (!instance || instance.__sakanaMutePatched) return
+  function patchWidgetAudioAndClose(instance) {
+    if (!instance || instance.__sakanaPatched) return
 
     if (typeof instance._playAudio === 'function') {
       const originalPlayAudio = instance._playAudio.bind(instance)
       instance._playAudio = function () {
-        if (userSettings.muted) {
+        if (userSettings.muted || userSettings.collapsed) {
           applyMuteState(true)
           return
         }
@@ -154,7 +191,47 @@
       }
     }
 
-    instance.__sakanaMutePatched = true
+    // Intercept built-in close button (×) so collapsing persists across reloads
+    // instead of permanently unmounting only for the current page view.
+    if (typeof instance.unmount === 'function') {
+      instance._originalUnmount = instance.unmount.bind(instance)
+      instance.unmount = function () {
+        setCollapsed(true)
+        return instance
+      }
+    }
+
+    const closeCtrl = instance._domCtrlClose
+    if (closeCtrl) {
+      closeCtrl.id = 'sakana-collapse-btn'
+      closeCtrl.setAttribute('role', 'button')
+      closeCtrl.tabIndex = 0
+      closeCtrl.title = '收起小组件（刷新不重弹，可从顶部导航恢复）'
+      closeCtrl.setAttribute('aria-label', '收起小组件')
+      if (typeof closeCtrl.addEventListener === 'function') {
+        closeCtrl.addEventListener(
+          'click',
+          (event) => {
+            if (event && typeof event.stopImmediatePropagation === 'function') {
+              event.stopImmediatePropagation()
+            }
+            if (event && typeof event.preventDefault === 'function') {
+              event.preventDefault()
+            }
+            setCollapsed(true)
+          },
+          true,
+        )
+        closeCtrl.addEventListener('keydown', (event) => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault()
+            setCollapsed(true)
+          }
+        })
+      }
+    }
+
+    instance.__sakanaPatched = true
   }
 
   // Initialize the widgets
@@ -163,6 +240,13 @@
   const css = document.createElement('link')
   const style = document.createElement('style')
   const modal = document.createElement('div')
+
+  const mobileLauncher = document.createElement('button')
+  mobileLauncher.id = 'sakana-mobile-launcher'
+  mobileLauncher.type = 'button'
+  mobileLauncher.setAttribute('aria-label', '展开石蒜小组件')
+  mobileLauncher.title = '点击展开石蒜小组件'
+  mobileLauncher.textContent = '🐟'
 
   const settingBtn = document.createElement('div')
   settingBtn.id = 'sakana-setting-btn'
@@ -175,6 +259,10 @@
   const openSettingsModal = function () {
     const modalEl = document.getElementById('sakana-modal')
     if (modalEl && modalEl.style.display === 'none') {
+      const displaySelect = document.getElementById('displayMode')
+      if (displaySelect) displaySelect.value = userSettings.displayMode
+      const collapsedCheckbox = document.getElementById('sakana-collapsed-checkbox')
+      if (collapsedCheckbox) collapsedCheckbox.checked = userSettings.collapsed
       modalEl.style.display = 'block'
     }
   }
@@ -216,6 +304,68 @@
     setMuted(!userSettings.muted)
   }
 
+  const showSakanaWidgetBtn = document.createElement('li')
+  showSakanaWidgetBtn.id = 'show-sakana-widget-btn'
+  showSakanaWidgetBtn.className = 'last'
+  showSakanaWidgetBtn.innerHTML = '<a href="javascript:void(0)">显示石蒜</a>'
+
+  function applyVisibilityState() {
+    const vis = computeVisibility()
+    const widgetEl = document.getElementById('sakana-widget') || el
+    widgetEl.style.display = vis.widgetVisible ? 'block' : 'none'
+    widgetEl.dataset.collapsed = String(Boolean(userSettings.collapsed))
+    widgetEl.dataset.mobile = String(Boolean(vis.mobileMode))
+    widgetEl.classList.toggle('sakana-mobile-mode', Boolean(vis.mobileMode))
+
+    mobileLauncher.style.display = vis.mobileLauncherVisible ? 'flex' : 'none'
+    mobileLauncher.setAttribute('aria-expanded', String(Boolean(vis.widgetVisible)))
+    showSakanaWidgetBtn.style.display = vis.dockRestoreVisible ? '' : 'none'
+
+    if (widgetInstance && typeof widgetInstance._updateSize === 'function') {
+      const targetSize = vis.mobileMode ? MOBILE_WIDGET_SIZE : DESKTOP_WIDGET_SIZE
+      if (widgetInstance._options && widgetInstance._options.size !== targetSize) {
+        widgetInstance._updateSize(targetSize)
+        if (typeof widgetInstance._updateLimit === 'function') {
+          widgetInstance._updateLimit(targetSize)
+        }
+      }
+    }
+
+    if (!vis.widgetVisible) {
+      applyMuteState(true)
+    } else {
+      applyMuteState(userSettings.muted)
+    }
+  }
+
+  function setCollapsed(nextCollapsed, { persist = true } = {}) {
+    const isCollapsed = Boolean(nextCollapsed)
+    userSettings.collapsed = isCollapsed
+    if (isCollapsed) {
+      mobileExpanded = false
+    }
+    if (persist) {
+      setStorageKey('collapsed', isCollapsed)
+    }
+    applyVisibilityState()
+  }
+
+  showSakanaWidgetBtn.onclick = function () {
+    if (userSettings.displayMode === '0') {
+      userSettings.displayMode = '1'
+      setStorageKey('displayMode', '1')
+    }
+    if (isMobileViewport()) {
+      mobileExpanded = true
+    }
+    setCollapsed(false)
+  }
+
+  mobileLauncher.onclick = function () {
+    mobileExpanded = true
+    setCollapsed(false)
+  }
+
   updateMuteButtonUI(userSettings.muted)
   muteBtn.onclick = toggleMute
   muteBtn.addEventListener('keydown', (event) => {
@@ -225,11 +375,35 @@
     }
   })
 
+  if (mediaQueryResult && typeof mediaQueryResult.addEventListener === 'function') {
+    mediaQueryResult.addEventListener('change', () => {
+      if (!isMobileViewport()) {
+        mobileExpanded = false
+      }
+      applyVisibilityState()
+    })
+  }
+
   window.addEventListener('storage', (event) => {
     if (event.key === STORAGE_KEYS.muted) {
       try {
         const nextMuted = event.newValue !== null ? Boolean(JSON.parse(event.newValue)) : false
         setMuted(nextMuted, { persist: false })
+      } catch {
+        // Ignore malformed external storage payloads
+      }
+    } else if (event.key === STORAGE_KEYS.collapsed) {
+      try {
+        const nextCollapsed = event.newValue !== null ? Boolean(JSON.parse(event.newValue)) : false
+        setCollapsed(nextCollapsed, { persist: false })
+      } catch {
+        // Ignore malformed external storage payloads
+      }
+    } else if (event.key === STORAGE_KEYS.displayMode) {
+      try {
+        const nextMode = event.newValue !== null ? String(JSON.parse(event.newValue)) : '1'
+        userSettings.displayMode = nextMode
+        applyVisibilityState()
       } catch {
         // Ignore malformed external storage payloads
       }
@@ -246,9 +420,15 @@
         <label for="displayMode">小组件显示模式:</label>
         <select id="displayMode">
           <option value="0">始终隐藏</option>
-          <option value="1">在移动端隐藏</option>
-          <option value="2">始终显示</option>
+          <option value="1">移动端迷你入口（推荐）</option>
+          <option value="2">始终展开</option>
         </select>
+      </div>
+      <div class="sakana-modal-item">
+        <label for="sakana-collapsed-checkbox">
+          <input id="sakana-collapsed-checkbox" type="checkbox" />
+          彻底收起（刷新页面不再弹出）
+        </label>
       </div>
       <br>
       <p class="sakana-modal-item"><a id="sakana-setting-save-btn" class="button">保存</a><a id="sakana-setting-close-btn" class="button">关闭</a></p>
@@ -270,6 +450,25 @@
     #sakana-mute-btn.is-muted {
       color: #d94848;
     }
+    #sakana-mobile-launcher {
+      position: fixed;
+      left: 10px;
+      bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+      z-index: 91;
+      width: 40px;
+      height: 40px;
+      border-radius: 999px;
+      border: 1px solid rgba(0, 0, 0, 0.14);
+      background: rgba(255, 255, 255, 0.88);
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.16);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      font-size: 18px;
+      cursor: pointer;
+      padding: 0;
+      touch-action: manipulation;
+    }
     #sakana-modal {
       display: none;
       position: fixed;
@@ -277,45 +476,61 @@
       left: 50vw;
       top: 50vh;
       transform: translate(-50%, -50%);
-      min-width: 336px;
+      width: min(92vw, 360px);
       min-height: 189px;
-      background-color: rgba(0, 0, 0, 0.8);
+      max-height: 85vh;
+      overflow-y: auto;
+      background-color: rgba(0, 0, 0, 0.85);
       color: #eee;
-      border-radius: 3px;
+      border-radius: 6px;
     }
     .sakana-modal-content {
       background-color: transparent;
-      margin: 15% auto;
-      margin-top: 5%;
+      margin: 5% auto;
       padding: 20px;
-      width: 80%;
+      width: 88%;
     }
     .sakana-modal-item {
       display: flex;
+      align-items: center;
+      gap: 8px;
       margin: 10px 0;
+      flex-wrap: wrap;
     }
     .sakana-modal-item .button {
-      font-size: 1.25rem;
+      font-size: 1.15rem;
       margin-right: 10px;
       cursor: pointer;
     }
+    @media (max-width: 700px) {
+      #sakana-widget,
+      #sakana-widget.sakana-mobile-mode {
+        left: 10px;
+        bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+      }
+      #sakana-widget .sakana-widget-ctrl {
+        height: 36px;
+        padding: 0 4px;
+        gap: 2px;
+      }
+      #sakana-widget .sakana-widget-ctrl-item {
+        width: 36px;
+        height: 36px;
+        touch-action: manipulation;
+      }
+      #sakana-widget .sakana-widget-icon {
+        width: 20px;
+        height: 20px;
+      }
+    }
   `
 
-  const showSakanaWidgetBtn = document.createElement('li')
-  showSakanaWidgetBtn.id = 'show-sakana-widget-btn'
-  showSakanaWidgetBtn.className = 'last'
-  showSakanaWidgetBtn.innerHTML = '<a href="javascript:void(0)">显示石蒜</a>'
-  showSakanaWidgetBtn.onclick = function () {
-    const widgetEl = document.getElementById('sakana-widget')
-    if (widgetEl) {
-      widgetEl.style.display = 'block'
-    }
-    showSakanaWidgetBtn.style.display = 'none'
-  }
-
-  // Main Container
+  // Main Container (hidden before mount when collapsed or mobile launcher active)
   el.id = 'sakana-widget'
+  applyVisibilityState()
   document.body.appendChild(el)
+  document.body.appendChild(mobileLauncher)
+
   css.rel = 'stylesheet'
   css.href = 'https://cdn.jsdelivr.net/npm/sakana-widget-z@1.0.3/lib/sakana.min.css'
   script.type = 'text/javascript'
@@ -326,15 +541,18 @@
   script.onload = function () {
     const takina = SakanaWidget.getCharacter('takina')
     SakanaWidget.registerCharacter('takina-default', takina)
-    widgetInstance = new SakanaWidget({ character: 'takina' }).mount('#sakana-widget')
-    patchWidgetAudio(widgetInstance)
-    applyMuteState(userSettings.muted)
+    const initialSize = isMobileViewport() ? MOBILE_WIDGET_SIZE : DESKTOP_WIDGET_SIZE
+    widgetInstance = new SakanaWidget({ character: 'takina', size: initialSize }).mount(
+      '#sakana-widget',
+    )
+    patchWidgetAudioAndClose(widgetInstance)
     const ctrlBar = document.getElementsByClassName('sakana-widget-ctrl')[0]
     if (ctrlBar) {
       ctrlBar.appendChild(muteBtn)
       ctrlBar.appendChild(settingBtn)
     }
     updateMuteButtonUI(userSettings.muted)
+    applyVisibilityState()
   }
 
   // Append the elements
@@ -350,6 +568,11 @@
       if (displaySelect) {
         userSettings.displayMode = String(displaySelect.value)
         setStorageKey('displayMode', userSettings.displayMode)
+      }
+      const collapsedCheckbox = document.getElementById('sakana-collapsed-checkbox')
+      if (collapsedCheckbox) {
+        userSettings.collapsed = Boolean(collapsedCheckbox.checked)
+        setStorageKey('collapsed', userSettings.collapsed)
       }
       alert('设置已保存')
       const modalEl = document.getElementById('sakana-modal')
@@ -373,17 +596,6 @@
   const displaySelect = document.getElementById('displayMode')
   if (displaySelect) {
     displaySelect.value = userSettings.displayMode
-  }
-
-  if (userSettings.displayMode === '0') {
-    // hide all
-    el.style.display = 'none'
-  } else if (userSettings.displayMode === '1' && mediaQueryResult.matches) {
-    // hide on mobile
-    el.style.display = 'none'
-  } else {
-    // show all
-    el.style.display = 'block'
   }
 
   const dock = document.getElementById('dock')

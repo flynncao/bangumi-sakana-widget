@@ -30,4 +30,5 @@ Each feature file starts with an H1 title and one summary paragraph, followed by
 - [Mute toggle and audio silence](./mute-toggle-and-audio-silence.md) covers click/keyboard muting, immediate pause of active sound, character switch silence, and unmute recovery.
 - [LocalStorage persistence and cross-tab sync](./localstorage-and-cross-tab-sync.md) covers reload restoration of `BangumiSakanaWidget_muted` and `storage` event synchronization across open tabs.
 - [Settings modal and display mode](./settings-modal-and-display-mode.md) covers opening `#sakana-modal`, switching `displayMode`, saving to `localStorage`, and Dock restore visibility.
+- [Persistent collapse and mobile-friendly mode](./persistent-collapse-and-mobile.md) covers persisting collapse across reloads (`#5 綿飴`) and responsive mobile launcher + 132px touch-friendly layout (`#6 mizudiwood`).
 - [Live Bangumi (`bgm.tv`) browser injection](./bangumi-live-browser-injection.md) covers verifying `index.user.js` directly on a real Bangumi page via browser automation and documenting the logged-in session precondition.

@@ -1,7 +1,7 @@
 # Bangumi Sakana Widget（番组计划石蒜小组件）
 
 [![UserScript](https://img.shields.io/badge/UserScript-Tampermonkey%20%7C%20Violentmonkey-00485B?logo=tampermonkey&logoColor=white)](https://github.com/flynncao/bangumi-sakana-widget/raw/main/index.user.js)
-[![Version](https://img.shields.io/badge/version-v0.0.3-blue)](./index.user.js)
+[![Version](https://img.shields.io/badge/version-v0.0.4-blue)](./index.user.js)
 [![Sites](https://img.shields.io/badge/Bangumi-bgm.tv%20%7C%20bangumi.tv%20%7C%20chii.in-F09199)](https://bgm.tv/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](https://opensource.org/licenses/MIT)
 
@@ -20,7 +20,8 @@
 | 🎭 **切换角色不漏音** | 静音状态下切换泷奈 / 千束角色时自动保持静音，不会因音频重新加载而突然出声 |
 | 💾 **本地持久化 + 多标签页同步** | 状态保存于 `localStorage`（`BangumiSakanaWidget_muted`），多个 Bangumi 标签页自动同步 |
 | ⌨️ **键盘与无障碍支持** | 完整提供 `role="button"`、`aria-pressed`、`aria-label`、动态 `title` 提示及 `Enter` / `Space` 键盘切换 |
-| 📱 **灵活显示模式** | 点击设置图标可选择「始终隐藏 / 在移动端隐藏 / 始终显示」，并在顶部 Dock 提供「显示石蒜」快捷入口 |
+| 📱 **移动端友好适配（v0.0.4 新增）** | 窄屏默认收起为不遮挡阅读的迷你悬浮入口（`40×40px`），展开后自动切换紧凑 `132px` 尺寸与 `36×36px` 大触控按钮 |
+| 🙈 **彻底收起不重弹（v0.0.4 新增）** | 点击控制栏 `×` 收起后持久化至 `localStorage`（`BangumiSakanaWidget_collapsed`），刷新页面不再重弹，可随时从顶部 Dock「显示石蒜」恢复 |
 | 🪶 **单文件零构建依赖** | 直接以标准 UserScript 分发，安装后支持自动检查更新 |
 
 ---
@@ -42,7 +43,8 @@
 - **显示模式设置**：点击控制栏齿轮图标打开设置弹窗，修改后点击「保存」生效。
 - **本地存储键名**：
   - `BangumiSakanaWidget_muted`（`true` / `false`）
-  - `BangumiSakanaWidget_displayMode`（`"0"` 始终隐藏 / `"1"` 移动端隐藏 / `"2"` 始终显示）
+  - `BangumiSakanaWidget_collapsed`（`true` / `false`，收起状态持久化）
+  - `BangumiSakanaWidget_displayMode`（`"0"` 始终隐藏 / `"1"` 移动端迷你入口 / `"2"` 始终展开）
 
 ---
 
