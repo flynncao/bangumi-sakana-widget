@@ -122,9 +122,15 @@ async function cmdDoctor(args) {
   const { name, version, matches } = readUserScriptHeader()
   assert.ok(name && version && matches.length > 0, 'Missing UserScript metadata headers')
   execFileSync(process.execPath, ['--check', USERSCRIPT_PATH], { stdio: 'pipe' })
-  const testOut = execFileSync(process.execPath, ['--test', path.join(REPO_ROOT, 'tests/mute-button.test.js')], {
-    encoding: 'utf8',
-  })
+  const testOut = execFileSync(
+    process.execPath,
+    [
+      '--test',
+      path.join(REPO_ROOT, 'tests/mute-button.test.js'),
+      path.join(REPO_ROOT, 'tests/visibility-and-mobile.test.js'),
+    ],
+    { encoding: 'utf8' },
+  )
 
   const report = {
     ok: true,
