@@ -214,11 +214,15 @@ function createMockEnv({ initialStorage = {}, mobile = false } = {}) {
     dump: () => Object.fromEntries(storageMap.entries()),
   }
 
-  const chars = { takina: { audio: 'https://example.test/sakana.mp3' } }
+  const chars = {
+    chisato: { audio: 'https://example.test/chinanago.mp3' },
+    takina: { audio: 'https://example.test/sakana.mp3' },
+  }
 
   class MockSakanaWidget {
     constructor(opts = {}) {
       this._options = { character: 'takina', size: 200, ...opts }
+      this._char = this._options.character
       this._domAudio = document.createElement('audio')
       this._domCtrl = document.createElement('div')
       this._domCtrl.className = 'sakana-widget-ctrl'
@@ -261,6 +265,18 @@ function createMockEnv({ initialStorage = {}, mobile = false } = {}) {
         this.sizeUpdates.push(size)
       }
       this._updateLimit = () => {}
+      this.setCharacter = (name) => {
+        if (!chars[name]) throw new Error(`invalid character ${name}`)
+        this._char = name
+        this._domAudio.src = chars[name].audio
+        this._domAudio.load()
+        return this
+      }
+      this.nextCharacter = () => {
+        const names = Object.keys(chars).sort()
+        const idx = names.indexOf(this._char)
+        return this.setCharacter(names[(idx + 1) % names.length])
+      }
       this.unmount = () => {
         this.rawUnmountCalls += 1
         return this
@@ -269,6 +285,7 @@ function createMockEnv({ initialStorage = {}, mobile = false } = {}) {
         const target = document.getElementById(sel.replace(/^#/, ''))
         target.appendChild(this._domAudio)
         target.appendChild(this._domCtrl)
+        this._domCtrlPerson.addEventListener('click', this.nextCharacter)
         this._domCtrlClose.addEventListener('click', this.unmount)
         lastWidget = this
         return this
@@ -276,6 +293,9 @@ function createMockEnv({ initialStorage = {}, mobile = false } = {}) {
     }
     static getCharacter(name) {
       return chars[name] || null
+    }
+    static getCharacters() {
+      return { ...chars }
     }
     static registerCharacter(name, def) {
       chars[name] = def
@@ -459,5 +479,38 @@ describe('control bar consistency, always-available restore corner dot, GitHub l
     assert.equal(widget._options.size, 132)
     assert.equal(widgetEl.style.display, 'none')
     assert.equal(dot.style.display, 'block')
+  })
+
+  it('does not register duplicate takina-default, toggles takina <-> chisato in 1 click, and persists character across reloads', async () => {
+    const first = createMockEnv({ mobile: false })
+    await first.boot()
+
+    const widget1 = first.getWidget()
+    assert.deepEqual(Object.keys(widget1.constructor.getCharacters()).sort(), ['chisato', 'takina'])
+    assert.equal(widget1._char, 'takina')
+
+    // 1 click on character switch button toggles directly to chisato
+    widget1._domCtrlPerson.click()
+    assert.equal(widget1._char, 'chisato')
+    assert.equal(first.localStorage.getItem('BangumiSakanaWidget_character'), '"chisato"')
+
+    // Simulated reload restores chisato
+    const second = createMockEnv({ initialStorage: first.localStorage.dump(), mobile: false })
+    await second.boot()
+    const widget2 = second.getWidget()
+    assert.equal(widget2._char, 'chisato')
+
+    // Next click toggles right back to takina
+    widget2._domCtrlPerson.click()
+    assert.equal(widget2._char, 'takina')
+    assert.equal(second.localStorage.getItem('BangumiSakanaWidget_character'), '"takina"')
+
+    // Cross-tab storage sync switches character without looping
+    second.windowObj.dispatchEvent({
+      type: 'storage',
+      key: 'BangumiSakanaWidget_character',
+      newValue: '"chisato"',
+    })
+    assert.equal(widget2._char, 'chisato')
   })
 })

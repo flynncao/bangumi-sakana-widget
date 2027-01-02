@@ -1,6 +1,6 @@
 // ==UserScript==
 // @name  Bangumi Sakana Widget
-// @version 0.0.4
+// @version 0.0.5
 // @description Introduce Sakana-Widget to Bangumi!
 // @author Flynn Cao
 // @updateURL  https://github.com/flynncao/bangumi-sakana-widget/raw/main/index.user.js
@@ -26,12 +26,14 @@
     muted: `${NAMESPACE}_muted`,
     displayMode: `${NAMESPACE}_displayMode`,
     collapsed: `${NAMESPACE}_collapsed`,
+    character: `${NAMESPACE}_character`,
   }
 
   const DEFAULT_SETTINGS = {
     muted: false,
     displayMode: '1', // '0' for permanent hide, '1' for compact corner dot on mobile, '2' for always show
     collapsed: false, // persisted collapse state when user closes the widget
+    character: 'takina', // last selected character ('takina' | 'chisato')
   }
 
   // Ionicons 5 (512x512, stroke-width 32) to match native sakana-widget-z@1.0.3 icons identically
@@ -87,6 +89,7 @@
     muted: Boolean(await getStorageKey('muted')),
     displayMode: String(await getStorageKey('displayMode')),
     collapsed: Boolean(await getStorageKey('collapsed')),
+    character: String((await getStorageKey('character')) || DEFAULT_SETTINGS.character),
   }
 
   let mobileExpanded = false
@@ -182,8 +185,14 @@
 
     if (typeof instance.setCharacter === 'function') {
       const originalSetCharacter = instance.setCharacter.bind(instance)
-      instance.setCharacter = function (...args) {
-        const result = originalSetCharacter(...args)
+      instance.setCharacter = function (nextChar, ...rest) {
+        const result = originalSetCharacter(nextChar, ...rest)
+        if (typeof nextChar === 'string' && nextChar) {
+          userSettings.character = nextChar
+          if (!instance.__sakanaSuppressCharacterPersist) {
+            setStorageKey('character', nextChar)
+          }
+        }
         applyMuteState(userSettings.muted)
         return result
       }
@@ -443,6 +452,26 @@
       } catch {
         // Ignore malformed external storage payloads
       }
+    } else if (event.key === STORAGE_KEYS.character) {
+      try {
+        const nextChar =
+          event.newValue !== null ? String(JSON.parse(event.newValue)) : DEFAULT_SETTINGS.character
+        if (
+          widgetInstance &&
+          typeof widgetInstance.setCharacter === 'function' &&
+          typeof SakanaWidget !== 'undefined' &&
+          SakanaWidget.getCharacter(nextChar)
+        ) {
+          widgetInstance.__sakanaSuppressCharacterPersist = true
+          try {
+            widgetInstance.setCharacter(nextChar)
+          } finally {
+            widgetInstance.__sakanaSuppressCharacterPersist = false
+          }
+        }
+      } catch {
+        // Ignore malformed external storage payloads
+      }
     }
   })
 
@@ -648,12 +677,15 @@
 
   // Load the widget
   script.onload = function () {
-    const takina = SakanaWidget.getCharacter('takina')
-    SakanaWidget.registerCharacter('takina-default', takina)
+    const initialCharacter = SakanaWidget.getCharacter(userSettings.character)
+      ? userSettings.character
+      : DEFAULT_SETTINGS.character
+    userSettings.character = initialCharacter
     const initialSize = isMobileViewport() ? MOBILE_WIDGET_SIZE : DESKTOP_WIDGET_SIZE
-    widgetInstance = new SakanaWidget({ character: 'takina', size: initialSize }).mount(
-      '#sakana-widget',
-    )
+    widgetInstance = new SakanaWidget({
+      character: initialCharacter,
+      size: initialSize,
+    }).mount('#sakana-widget')
     const ctrlBar = document.getElementsByClassName('sakana-widget-ctrl')[0]
     patchWidgetControls(widgetInstance, ctrlBar)
     if (ctrlBar) {
