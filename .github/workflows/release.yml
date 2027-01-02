@@ -1,0 +1,55 @@
+name: CI & Release
+
+on:
+  push:
+    branches: [main]
+    tags:
+      - 'v*'
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  verify-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Syntax check (build)
+        run: npm run build
+
+      - name: Prettier format check
+        run: npx --yes prettier@3.3.3 --check index.user.js tests/*.test.js scripts/bump-version.mjs
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Resolve release notes path
+        if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
+        id: release_notes
+        shell: bash
+        run: |
+          NOTES_FILE="docs/RELEASE-${GITHUB_REF_NAME}.md"
+          if [ -f "$NOTES_FILE" ]; then
+            echo "body_path=$NOTES_FILE" >> "$GITHUB_OUTPUT"
+          else
+            echo "body_path=" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish GitHub Release
+        if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Release ${{ github.ref_name }}
+          files: index.user.js
+          body_path: ${{ steps.release_notes.outputs.body_path }}
+          generate_release_notes: ${{ steps.release_notes.outputs.body_path == '' }}
+          make_latest: true
