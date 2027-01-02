@@ -53,6 +53,9 @@ function createMockEnv({ initialStorage = {}, mobile = false } = {}) {
       this.value = ''
       this.checked = false
       this.title = ''
+      this.href = ''
+      this.target = ''
+      this.rel = ''
       this.tabIndex = -1
       this.onclick = null
       this.onload = null
@@ -105,6 +108,17 @@ function createMockEnv({ initialStorage = {}, mobile = false } = {}) {
       child.parentNode = this
       this.children.push(child)
       return child
+    }
+
+    insertBefore(newNode, refNode) {
+      if (newNode.parentNode) {
+        newNode.parentNode.children = newNode.parentNode.children.filter((c) => c !== newNode)
+      }
+      const idx = this.children.indexOf(refNode)
+      newNode.parentNode = this
+      if (idx === -1) this.children.push(newNode)
+      else this.children.splice(idx, 0, newNode)
+      return newNode
     }
 
     setAttribute(name, value) {
@@ -208,9 +222,37 @@ function createMockEnv({ initialStorage = {}, mobile = false } = {}) {
       this._domAudio = document.createElement('audio')
       this._domCtrl = document.createElement('div')
       this._domCtrl.className = 'sakana-widget-ctrl'
-      this._domCtrlClose = document.createElement('div')
-      this._domCtrlClose.className = 'sakana-widget-ctrl-item'
-      this._domCtrl.appendChild(this._domCtrlClose)
+
+      const person = document.createElement('div')
+      person.className = 'sakana-widget-ctrl-item'
+      person.innerHTML =
+        '<svg xmlns="http://www.w3.org/2000/svg" class="sakana-widget-icon" viewBox="0 0 512 512"></svg>'
+      this._domCtrlPerson = person
+
+      const magic = document.createElement('div')
+      magic.className = 'sakana-widget-ctrl-item'
+      magic.innerHTML =
+        '<svg xmlns="http://www.w3.org/2000/svg" class="sakana-widget-icon" viewBox="0 0 512 512"></svg>'
+      this._domCtrlMagic = magic
+
+      const github = document.createElement('a')
+      github.className = 'sakana-widget-ctrl-item'
+      github.href = '//github.com/dsrkafuu/sakana-widget'
+      github.target = '_blank'
+      github.innerHTML =
+        '<svg xmlns="http://www.w3.org/2000/svg" class="sakana-widget-icon" viewBox="0 0 512 512"></svg>'
+
+      const close = document.createElement('div')
+      close.className = 'sakana-widget-ctrl-item'
+      close.innerHTML =
+        '<svg xmlns="http://www.w3.org/2000/svg" class="sakana-widget-icon" viewBox="0 0 512 512"></svg>'
+      this._domCtrlClose = close
+
+      this._domCtrl.appendChild(person)
+      this._domCtrl.appendChild(magic)
+      this._domCtrl.appendChild(github)
+      this._domCtrl.appendChild(close)
+
       this.sizeUpdates = [this._options.size]
       this.rawUnmountCalls = 0
       this._playAudio = () => this._domAudio.play()
@@ -240,7 +282,13 @@ function createMockEnv({ initialStorage = {}, mobile = false } = {}) {
     }
   }
 
-  const loc = { href: 'https://bgm.tv/', reload() {} }
+  const loc = {
+    href: 'https://bgm.tv/',
+    reloaded: false,
+    reload() {
+      this.reloaded = true
+    },
+  }
   const mediaQuery = {
     get matches() {
       return isMobile
@@ -286,83 +334,130 @@ function createMockEnv({ initialStorage = {}, mobile = false } = {}) {
   }
 }
 
-describe('persistent collapse (#5 綿飴) and mobile-friendly mode (#6 mizudiwood)', () => {
-  it('persists collapsed state on close click across reloads and restores via Dock link', async () => {
-    const first = createMockEnv({ mobile: false })
-    await first.boot()
+describe('control bar consistency, always-available restore corner dot, GitHub link, and mobile mode', () => {
+  it('aligns all 6 control bar icons on 512x512 Ionicons viewBox and overrides GitHub link to flynncao/bangumi-sakana-widget', async () => {
+    const env = createMockEnv({ mobile: false })
+    await env.boot()
 
-    const widgetEl = first.document.getElementById('sakana-widget')
-    const dockBtn = first.document.getElementById('show-sakana-widget-btn')
-    const collapseBtn = first.document.getElementById('sakana-collapse-btn')
-    const widget = first.getWidget()
+    const ctrlBar = env.document.getElementsByClassName('sakana-widget-ctrl')[0]
+    assert.equal(ctrlBar.children.length, 6)
 
-    assert.equal(widgetEl.style.display, 'block')
-    assert.equal(dockBtn.style.display, 'none')
-    assert.ok(collapseBtn, 'close button should be wired as #sakana-collapse-btn')
+    for (const item of ctrlBar.children) {
+      assert.equal(item.classList.contains('sakana-widget-ctrl-item'), true)
+      assert.match(item.innerHTML, /class="sakana-widget-icon"/)
+      assert.match(item.innerHTML, /viewBox="0 0 512 512"/)
+      assert.doesNotMatch(item.innerHTML, /width="256"|height="256"/)
+    }
 
-    // Click close button -> collapses and persists in localStorage
-    collapseBtn.click()
-    assert.equal(widgetEl.style.display, 'none')
-    assert.equal(widgetEl.dataset.collapsed, 'true')
-    assert.equal(dockBtn.style.display, '')
-    assert.equal(first.localStorage.getItem('BangumiSakanaWidget_collapsed'), 'true')
-    assert.equal(widget.rawUnmountCalls, 0, 'should collapse cleanly instead of unmounting')
-    assert.equal(widget._domAudio.muted, true)
+    // Close button stays at the far right end of the bar
+    assert.equal(ctrlBar.children[5].id, 'sakana-collapse-btn')
 
-    // Simulated page reload -> stays collapsed instead of popping back up
-    const second = createMockEnv({ initialStorage: first.localStorage.dump(), mobile: false })
-    await second.boot()
-    assert.equal(second.document.getElementById('sakana-widget').style.display, 'none')
-    assert.equal(second.document.getElementById('sakana-mobile-launcher').style.display, 'none')
-    assert.equal(second.document.getElementById('show-sakana-widget-btn').style.display, '')
-
-    // Click Dock restore button -> expands again and clears collapsed flag
-    second.document.getElementById('show-sakana-widget-btn').click()
-    assert.equal(second.document.getElementById('sakana-widget').style.display, 'block')
-    assert.equal(second.localStorage.getItem('BangumiSakanaWidget_collapsed'), 'false')
+    // GitHub icon link overridden to flynncao/bangumi-sakana-widget
+    const ghLink = env.document.getElementById('sakana-github-link')
+    assert.ok(ghLink)
+    assert.equal(ghLink.href, 'https://github.com/flynncao/bangumi-sakana-widget')
+    assert.equal(ghLink.target, '_blank')
+    assert.equal(ghLink.rel, 'noopener noreferrer')
   })
 
-  it('uses compact mobile launcher by default on narrow viewports and shrinks widget to 132px', async () => {
+  it('shows subtle corner dot on BOTH permanent hide (displayMode=0) and × collapse, and restores cleanly across reloads', async () => {
+    // Case A: Permanent hide in settings modal (displayMode = '0')
+    const permEnv = createMockEnv({ mobile: false })
+    await permEnv.boot()
+    permEnv.document.getElementById('sakana-setting-btn').click()
+    permEnv.document.getElementById('displayMode').value = '0'
+    permEnv.document.getElementById('sakana-setting-save-btn').click()
+
+    const afterPermReload = createMockEnv({
+      initialStorage: permEnv.localStorage.dump(),
+      mobile: false,
+    })
+    await afterPermReload.boot()
+
+    const dotA = afterPermReload.document.getElementById('sakana-restore-dot')
+    const widgetA = afterPermReload.document.getElementById('sakana-widget')
+    assert.equal(widgetA.style.display, 'none')
+    assert.equal(dotA.style.display, 'block')
+    assert.equal(dotA.dataset.hiddenReason, 'permanent')
+    assert.equal(dotA.title, '点击显示石蒜挂件')
+
+    // Click corner dot -> immediately restores and clears permanent hide in localStorage
+    dotA.click()
+    assert.equal(widgetA.style.display, 'block')
+    assert.equal(dotA.style.display, 'none')
+    assert.equal(afterPermReload.localStorage.getItem('BangumiSakanaWidget_displayMode'), '"1"')
+    assert.equal(afterPermReload.localStorage.getItem('BangumiSakanaWidget_collapsed'), 'false')
+
+    // Confirm persistence across a subsequent reload
+    const afterRestoreReload = createMockEnv({
+      initialStorage: afterPermReload.localStorage.dump(),
+      mobile: false,
+    })
+    await afterRestoreReload.boot()
+    assert.equal(afterRestoreReload.document.getElementById('sakana-widget').style.display, 'block')
+    assert.equal(
+      afterRestoreReload.document.getElementById('sakana-restore-dot').style.display,
+      'none',
+    )
+
+    // Case B: Click × collapse -> persists collapsed and shows corner dot
+    afterRestoreReload.document.getElementById('sakana-collapse-btn').click()
+    assert.equal(afterRestoreReload.document.getElementById('sakana-widget').style.display, 'none')
+    assert.equal(
+      afterRestoreReload.document.getElementById('sakana-restore-dot').style.display,
+      'block',
+    )
+    assert.equal(afterRestoreReload.localStorage.getItem('BangumiSakanaWidget_collapsed'), 'true')
+
+    const afterCollapseReload = createMockEnv({
+      initialStorage: afterRestoreReload.localStorage.dump(),
+      mobile: false,
+    })
+    await afterCollapseReload.boot()
+    assert.equal(afterCollapseReload.document.getElementById('sakana-widget').style.display, 'none')
+    assert.equal(
+      afterCollapseReload.document.getElementById('sakana-restore-dot').style.display,
+      'block',
+    )
+
+    // Click corner dot to restore from × collapse
+    afterCollapseReload.document.getElementById('sakana-restore-dot').click()
+    assert.equal(
+      afterCollapseReload.document.getElementById('sakana-widget').style.display,
+      'block',
+    )
+    assert.equal(afterCollapseReload.localStorage.getItem('BangumiSakanaWidget_collapsed'), 'false')
+  })
+
+  it('uses corner dot on mobile default and shrinks expanded widget to 132px, resizing dynamically', async () => {
     const env = createMockEnv({ mobile: true })
     await env.boot()
 
     const widgetEl = env.document.getElementById('sakana-widget')
-    const launcher = env.document.getElementById('sakana-mobile-launcher')
+    const dot = env.document.getElementById('sakana-restore-dot')
     const widget = env.getWidget()
 
-    // On mobile with default displayMode='1', show compact launcher instead of blocking text
     assert.equal(widgetEl.style.display, 'none')
-    assert.equal(launcher.style.display, 'flex')
+    assert.equal(dot.style.display, 'block')
+    assert.equal(dot.dataset.hiddenReason, 'mobile')
     assert.equal(widget._options.size, 132)
     assert.equal(widgetEl.classList.contains('sakana-mobile-mode'), true)
 
-    // Tap launcher -> expands compact mobile widget
-    launcher.click()
+    // Tap corner dot -> expands compact 132px mobile widget
+    dot.click()
     assert.equal(widgetEl.style.display, 'block')
-    assert.equal(launcher.style.display, 'none')
+    assert.equal(dot.style.display, 'none')
 
-    // Tap close button on mobile -> hides BOTH widget and launcher permanently
-    env.document.getElementById('sakana-collapse-btn').click()
-    assert.equal(widgetEl.style.display, 'none')
-    assert.equal(launcher.style.display, 'none')
-    assert.equal(env.localStorage.getItem('BangumiSakanaWidget_collapsed'), 'true')
-  })
-
-  it('resizes dynamically when switching between desktop and mobile viewports', async () => {
-    const env = createMockEnv({ mobile: false })
-    await env.boot()
-
-    const widget = env.getWidget()
-    assert.equal(widget._options.size, 200)
-
-    env.setMobile(true)
-    assert.equal(widget._options.size, 132)
-    assert.equal(env.document.getElementById('sakana-widget').style.display, 'none')
-    assert.equal(env.document.getElementById('sakana-mobile-launcher').style.display, 'flex')
-
+    // Switch back to desktop -> resizes to 200px
     env.setMobile(false)
     assert.equal(widget._options.size, 200)
-    assert.equal(env.document.getElementById('sakana-widget').style.display, 'block')
-    assert.equal(env.document.getElementById('sakana-mobile-launcher').style.display, 'none')
+    assert.equal(widgetEl.style.display, 'block')
+    assert.equal(dot.style.display, 'none')
+
+    // Switch back to mobile -> collapses to corner dot and 132px
+    env.setMobile(true)
+    assert.equal(widget._options.size, 132)
+    assert.equal(widgetEl.style.display, 'none')
+    assert.equal(dot.style.display, 'block')
   })
 })

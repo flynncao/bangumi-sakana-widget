@@ -20,8 +20,9 @@
 | 🎭 **切换角色不漏音** | 静音状态下切换泷奈 / 千束角色时自动保持静音，不会因音频重新加载而突然出声 |
 | 💾 **本地持久化 + 多标签页同步** | 状态保存于 `localStorage`（`BangumiSakanaWidget_muted`），多个 Bangumi 标签页自动同步 |
 | ⌨️ **键盘与无障碍支持** | 完整提供 `role="button"`、`aria-pressed`、`aria-label`、动态 `title` 提示及 `Enter` / `Space` 键盘切换 |
-| 📱 **移动端友好适配（v0.0.4 新增）** | 窄屏默认收起为不遮挡阅读的迷你悬浮入口（`40×40px`），展开后自动切换紧凑 `132px` 尺寸与 `36×36px` 大触控按钮 |
-| 🙈 **彻底收起不重弹（v0.0.4 新增）** | 点击控制栏 `×` 收起后持久化至 `localStorage`（`BangumiSakanaWidget_collapsed`），刷新页面不再重弹，可随时从顶部 Dock「显示石蒜」恢复 |
+| 📱 **移动端友好适配（v0.0.4 新增）** | 窄屏默认收起为不遮挡阅读的左下角半透明小圆点（`14–16px`），展开后自动切换紧凑 `132px` 尺寸与 `34×34px` 大触控按钮 |
+| ⚪ **永久隐藏/收起始终可恢复（v0.0.4 新增）** | 无论在设置中选择「永久隐藏」还是点 `×` 彻底收起，左下角均保留不显眼的半透明小圆点（悬停显示「点击显示石蒜挂件」），无需依赖油猴菜单，Bangumi 超合金组件同样 100% 可恢复 |
+| 🎯 **控制栏图标统一对齐与仓库直链（v0.0.4 新增）** | 静音与设置按钮统一采用与原生一致的 `512×512` Ionicons 线条规范与 flex 居中对齐，GitHub 图标直链至本仓库 `flynncao/bangumi-sakana-widget` |
 | 🪶 **单文件零构建依赖** | 直接以标准 UserScript 分发，安装后支持自动检查更新 |
 
 ---
@@ -44,7 +45,7 @@
 - **本地存储键名**：
   - `BangumiSakanaWidget_muted`（`true` / `false`）
   - `BangumiSakanaWidget_collapsed`（`true` / `false`，收起状态持久化）
-  - `BangumiSakanaWidget_displayMode`（`"0"` 始终隐藏 / `"1"` 移动端迷你入口 / `"2"` 始终展开）
+  - `BangumiSakanaWidget_displayMode`（`"0"` 永久隐藏 / `"1"` 移动端收起为小圆点 / `"2"` 始终展开）
 
 ---
 
