@@ -1,21 +1,62 @@
-# bangumi-sakana-widget
+# Bangumi Sakana Widget（番组计划石蒜小组件）
 
-[Preview](https://www.youtube.com/watch?v=c8yDOkqPAAQ)
+[![UserScript](https://img.shields.io/badge/UserScript-Tampermonkey%20%7C%20Violentmonkey-00485B?logo=tampermonkey&logoColor=white)](https://github.com/flynncao/bangumi-sakana-widget/raw/main/index.user.js)
+[![Version](https://img.shields.io/badge/version-v0.0.3-blue)](./index.user.js)
+[![Sites](https://img.shields.io/badge/Bangumi-bgm.tv%20%7C%20bangumi.tv%20%7C%20chii.in-F09199)](https://bgm.tv/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](https://opensource.org/licenses/MIT)
 
-This project is based on the forked version of [Sakana-Widget](https://github.com/dsrkafuu/sakana-widget).
+为 **Bangumi 番组计划**（`bgm.tv` / `bangumi.tv` / `chii.in`）引入可爱的 **石蒜（Sakana Widget：泷奈 / 千束）** 桌面挂件，支持一键静音、跨标签页同步与显示模式切换。
 
-## Features
+> 🎬 **效果预览**：[YouTube 演示视频](https://www.youtube.com/watch?v=c8yDOkqPAAQ)  
+> 本项目基于 [Sakana-Widget](https://github.com/dsrkafuu/sakana-widget) 社区分支 `sakana-widget-z@1.0.3` 移植适配。
 
-- Embeds Sakana Widget (Takina / Chisato) onto Bangumi (`bangumi.tv`, `bgm.tv`, `chii.in`).
-- **Mute Toggle (`静音按钮`)**:
-  - Click the speaker button on the widget control bar (or focus and press `Enter` / `Space`) to mute or unmute all widget sound effects immediately.
-  - Persists mute preference in `localStorage` (`BangumiSakanaWidget_muted`) and syncs across open Bangumi tabs.
-  - Keeps audio muted across character switches and updates accessible attributes (`aria-pressed`, `aria-label`, `title`, and icon state).
-- Configurable display mode (`始终隐藏` / `在移动端隐藏` / `始终显示`) via the settings modal.
+---
 
-## Development & Verification
+## ✨ 功能特性
+
+| 功能 | 说明 |
+| --- | --- |
+| 🔇 **一键静音按钮（v0.0.3 新增）** | 点击控制栏喇叭图标即可即时静音 / 取消静音，正在播放的音效会立即暂停归零 |
+| 🎭 **切换角色不漏音** | 静音状态下切换泷奈 / 千束角色时自动保持静音，不会因音频重新加载而突然出声 |
+| 💾 **本地持久化 + 多标签页同步** | 状态保存于 `localStorage`（`BangumiSakanaWidget_muted`），多个 Bangumi 标签页自动同步 |
+| ⌨️ **键盘与无障碍支持** | 完整提供 `role="button"`、`aria-pressed`、`aria-label`、动态 `title` 提示及 `Enter` / `Space` 键盘切换 |
+| 📱 **灵活显示模式** | 点击设置图标可选择「始终隐藏 / 在移动端隐藏 / 始终显示」，并在顶部 Dock 提供「显示石蒜」快捷入口 |
+| 🪶 **单文件零构建依赖** | 直接以标准 UserScript 分发，安装后支持自动检查更新 |
+
+---
+
+## 📦 安装指南
+
+1. 在浏览器中安装用户脚本管理器：[Tampermonkey](https://www.tampermonkey.net/) 或 [Violentmonkey](https://violentmonkey.github.io/)。
+2. 点击下方链接一键安装脚本：
+   - 👉 **[点击安装 Bangumi Sakana Widget (`index.user.js`)](https://github.com/flynncao/bangumi-sakana-widget/raw/main/index.user.js)**
+3. 打开任意 Bangumi 页面（`https://bgm.tv/`、`https://bangumi.tv/` 或 `https://chii.in/`），左下角即可看到石蒜挂件。
+
+---
+
+## 🎛️ 使用说明
+
+- **静音 / 取消静音**：点击小组件控制栏中的喇叭图标（或用 `Tab` 聚焦后按 `Enter` / `Space`）：
+  - 未静音：显示正常音量图标，提示「声音开启（点击静音）」
+  - 已静音：显示红色静音图标，提示「已静音（点击取消静音）」
+- **显示模式设置**：点击控制栏齿轮图标打开设置弹窗，修改后点击「保存」生效。
+- **本地存储键名**：
+  - `BangumiSakanaWidget_muted`（`true` / `false`）
+  - `BangumiSakanaWidget_displayMode`（`"0"` 始终隐藏 / `"1"` 移动端隐藏 / `"2"` 始终显示）
+
+---
+
+## 🛠️ 本地开发与验证
 
 ```bash
+# 语法检查
 npm run build
+
+# 运行自动化单元测试（覆盖静音切换、持久化、角色切换、键盘操作与跨标签页同步）
 npm test
+
+# 代码格式检查
+npm run format:check
 ```
+
+仓库内置项目级端到端验证技能（含本地仿真 Bangumi 宿主与真实 `bgm.tv` 浏览器验证指南），详见 [`.agents/skills/verify-bangumi-sakana-widget/SKILL.md`](./.agents/skills/verify-bangumi-sakana-widget/SKILL.md)。
