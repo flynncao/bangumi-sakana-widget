@@ -1,7 +1,7 @@
 # Bangumi Sakana Widget（番组计划石蒜小组件）
 
 [![UserScript](https://img.shields.io/badge/UserScript-Tampermonkey%20%7C%20Violentmonkey-00485B?logo=tampermonkey&logoColor=white)](https://github.com/flynncao/bangumi-sakana-widget/raw/main/index.user.js)
-[![Version](https://img.shields.io/badge/version-v0.0.4-blue)](./index.user.js)
+[![Version](https://img.shields.io/badge/version-v0.0.5-blue)](./index.user.js)
 [![Sites](https://img.shields.io/badge/Bangumi-bgm.tv%20%7C%20bangumi.tv%20%7C%20chii.in-F09199)](https://bgm.tv/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](https://opensource.org/licenses/MIT)
 
@@ -17,11 +17,13 @@
 | 功能 | 说明 |
 | --- | --- |
 | 🔇 **一键静音按钮（v0.0.3 新增）** | 点击控制栏喇叭图标即可即时静音 / 取消静音，正在播放的音效会立即暂停归零 |
-| 🎭 **切换角色不漏音** | 静音状态下切换泷奈 / 千束角色时自动保持静音，不会因音频重新加载而突然出声 |
+| 🎙️ **三种语音模式（v0.0.5 新增）** | 支持「标准 / 鬼畜打断（连续拨动立即打断重头播）/ 混沌叠加（最多 6 轨）」，静音或收起时立即全轨静音 |
+| 🎨 **全新现代纯 CSS 设置面板（v0.0.5 新增）** | 零原生 `<select>`，浅色 Bangumi 粉卡片自动适配暗黑模式，分段胶囊按钮 + 现代开关，保存即时生效无需刷新 |
+| 🎭 **1 键切换角色 + 记忆（v0.0.5 修复）** | 移除重复注册项，点击一次即可在泷奈 / 千束之间切换，并记住上次选择的角色；静音切换角色同样不漏音 |
 | 💾 **本地持久化 + 多标签页同步** | 状态保存于 `localStorage`（`BangumiSakanaWidget_muted`），多个 Bangumi 标签页自动同步 |
 | ⌨️ **键盘与无障碍支持** | 完整提供 `role="button"`、`aria-pressed`、`aria-label`、动态 `title` 提示及 `Enter` / `Space` 键盘切换 |
 | 📱 **移动端友好适配（v0.0.4 新增）** | 窄屏默认收起为不遮挡阅读的左下角半透明小圆点（`14–16px`），展开后自动切换紧凑 `132px` 尺寸与 `34×34px` 大触控按钮 |
-| ⚪ **永久隐藏/收起始终可恢复（v0.0.4 新增）** | 无论在设置中选择「永久隐藏」还是点 `×` 彻底收起，左下角均保留不显眼的半透明小圆点（悬停显示「点击显示石蒜挂件」），无需依赖油猴菜单，Bangumi 超合金组件同样 100% 可恢复 |
+| ⚪ **永久隐藏/收起始终可恢复（v0.0.5 增强）** | 隐藏或收起后左下角保留不显眼的半透明小圆点（悬停提示「恢复石蒜挂件」），且在页面空白处右键弹出迷你菜单（显示石蒜小插件 / 打开石蒜设置），不污染 Bangumi 底部 Dock，超合金组件与油猴 100% 通用 |
 | 🎯 **控制栏图标统一对齐与仓库直链（v0.0.4 新增）** | 静音与设置按钮统一采用与原生一致的 `512×512` Ionicons 线条规范与 flex 居中对齐，GitHub 图标直链至本仓库 `flynncao/bangumi-sakana-widget` |
 | 🪶 **单文件零构建依赖** | 直接以标准 UserScript 分发，安装后支持自动检查更新 |
 
@@ -44,6 +46,8 @@
 - **显示模式设置**：点击控制栏齿轮图标打开设置弹窗，修改后点击「保存」生效。
 - **本地存储键名**：
   - `BangumiSakanaWidget_muted`（`true` / `false`）
+  - `BangumiSakanaWidget_voiceMode`（`"standard"` / `"interrupt"` / `"overlap"`）
+  - `BangumiSakanaWidget_character`（`"takina"` / `"chisato"`）
   - `BangumiSakanaWidget_collapsed`（`true` / `false`，收起状态持久化）
   - `BangumiSakanaWidget_displayMode`（`"0"` 永久隐藏 / `"1"` 移动端收起为小圆点 / `"2"` 始终展开）
 
