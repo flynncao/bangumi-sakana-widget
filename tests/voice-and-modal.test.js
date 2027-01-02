@@ -8,6 +8,8 @@ const USERSCRIPT_SOURCE = readFileSync(new URL('../index.user.js', import.meta.u
 function createVoiceAndModalEnv({ initialStorage = {}, mobile = false } = {}) {
   const storageMap = new Map(Object.entries(initialStorage))
   const windowListeners = new Map()
+  const docListeners = new Map()
+  let currentSelection = ''
   const spawnedAudios = []
   let lastWidget = null
 
@@ -118,6 +120,17 @@ function createVoiceAndModalEnv({ initialStorage = {}, mobile = false } = {}) {
     }
     set innerHTML(html) {
       this._innerHTML = String(html)
+      if (this.id === 'sakana-context-menu') {
+        this.children = []
+        const showBtn = new MockElement('button')
+        showBtn.id = 'sakana-ctx-show'
+        showBtn.className = 'sakana-ctx-item'
+        const settingsBtn = new MockElement('button')
+        settingsBtn.id = 'sakana-ctx-settings'
+        settingsBtn.className = 'sakana-ctx-item'
+        this.appendChild(showBtn)
+        this.appendChild(settingsBtn)
+      }
       if (this.id === 'sakana-modal-backdrop') {
         this.children = []
         const modal = new MockElement('div')
@@ -243,11 +256,19 @@ function createVoiceAndModalEnv({ initialStorage = {}, mobile = false } = {}) {
   const document = {
     head,
     body,
+    documentElement: root,
     createElement: (tag) =>
       tag.toLowerCase() === 'audio' ? new MockAudio() : new MockElement(tag),
     getElementById: (id) => root._walk((el) => el.id === id)[0] || null,
     getElementsByClassName: (cls) => root.getElementsByClassName(cls),
     querySelectorAll: (sel) => root.querySelectorAll(sel),
+    addEventListener: (type, fn) => {
+      if (!docListeners.has(type)) docListeners.set(type, [])
+      docListeners.get(type).push(fn)
+    },
+    dispatchEvent: (ev) => {
+      for (const fn of docListeners.get(ev.type) || []) fn(ev)
+    },
   }
 
   const localStorage = {
@@ -316,6 +337,9 @@ function createVoiceAndModalEnv({ initialStorage = {}, mobile = false } = {}) {
   const windowObj = {
     location: loc,
     parent: { location: loc },
+    innerWidth: 1280,
+    innerHeight: 800,
+    getSelection: () => ({ toString: () => currentSelection }),
     matchMedia: () => ({ matches: mobile, addEventListener() {} }),
     addEventListener: (type, fn) => {
       if (!windowListeners.has(type)) windowListeners.set(type, [])
@@ -331,6 +355,9 @@ function createVoiceAndModalEnv({ initialStorage = {}, mobile = false } = {}) {
     localStorage,
     windowObj,
     spawnedAudios,
+    setSelection: (text) => {
+      currentSelection = String(text || '')
+    },
     getWidget: () => lastWidget,
     async boot() {
       vm.runInNewContext(USERSCRIPT_SOURCE, {
@@ -431,7 +458,10 @@ describe('voice modes (standard / interrupt / overlap) and redesigned settings m
 
     // Change draft to interrupt + chisato, then press Escape -> must discard changes
     getSeg('voiceMode', 'interrupt').click()
-    assert.match(env.document.getElementById('sakana-voice-hint').textContent, /哈-哈-Hello/)
+    assert.equal(
+      env.document.getElementById('sakana-voice-hint').textContent,
+      '连续拨动时立即打断并重头播放',
+    )
     getSeg('character', 'chisato').click()
     env.windowObj.dispatchEvent({ type: 'keydown', key: 'Escape' })
     assert.equal(backdrop.style.display, 'none')
@@ -464,5 +494,79 @@ describe('voice modes (standard / interrupt / overlap) and redesigned settings m
       newValue: '"overlap"',
     })
     assert.equal(env.document.getElementById('sakana-widget').dataset.voiceMode, 'overlap')
+  })
+
+  it('never injects #show-sakana-widget-btn into #dock, avoids slop copy, and shows blank-area contextmenu only when hidden', async () => {
+    // Verify zero slop copy in script, README, and v0.0.5 release notes
+    const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8')
+    const rel005 = readFileSync(new URL('../docs/RELEASE-v0.0.5.md', import.meta.url), 'utf8')
+    for (const content of [USERSCRIPT_SOURCE, readme, rel005]) {
+      assert.doesNotMatch(content, /哈-哈-Hello/)
+    }
+
+    const env = createVoiceAndModalEnv()
+    await env.boot()
+
+    // Never injects tacky text link into Bangumi #dock
+    assert.equal(env.document.getElementById('show-sakana-widget-btn'), null)
+    const dockUl = env.document.getElementById('dock').getElementsByTagName('ul')[0]
+    assert.equal(dockUl.children.length, 0)
+
+    const ctxMenu = env.document.getElementById('sakana-context-menu')
+    const fireContextMenu = (target) => {
+      let prevented = false
+      env.document.dispatchEvent({
+        type: 'contextmenu',
+        target,
+        clientX: 240,
+        clientY: 180,
+        preventDefault() {
+          prevented = true
+        },
+      })
+      return prevented
+    }
+
+    // When widget is visible, right-clicking blank body must NOT be intercepted
+    assert.equal(fireContextMenu(env.document.body), false)
+    assert.equal(ctxMenu.style.display, 'none')
+
+    // Hide widget via × collapse
+    env.document.getElementById('sakana-collapse-btn').click()
+    assert.equal(env.document.getElementById('sakana-widget').style.display, 'none')
+
+    // Right-clicking links, inputs, or selected text must NOT be intercepted even when hidden
+    const linkEl = env.document.createElement('a')
+    env.document.body.appendChild(linkEl)
+    assert.equal(fireContextMenu(linkEl), false)
+    assert.equal(ctxMenu.style.display, 'none')
+
+    const inputEl = env.document.createElement('input')
+    env.document.body.appendChild(inputEl)
+    assert.equal(fireContextMenu(inputEl), false)
+    assert.equal(ctxMenu.style.display, 'none')
+
+    env.setSelection('selected text')
+    assert.equal(fireContextMenu(env.document.body), false)
+    assert.equal(ctxMenu.style.display, 'none')
+    env.setSelection('')
+
+    // Right-clicking blank body when hidden opens #sakana-context-menu
+    assert.equal(fireContextMenu(env.document.body), true)
+    assert.equal(ctxMenu.style.display, 'flex')
+    assert.equal(ctxMenu.dataset.open, 'true')
+
+    // Clicking "打开石蒜设置" closes context menu and opens settings modal
+    env.document.getElementById('sakana-ctx-settings').click()
+    assert.equal(ctxMenu.style.display, 'none')
+    assert.equal(env.document.getElementById('sakana-modal-backdrop').style.display, 'flex')
+    env.windowObj.dispatchEvent({ type: 'keydown', key: 'Escape' })
+
+    // Re-open context menu on blank body, click "显示石蒜小插件" -> restores widget & persists
+    assert.equal(fireContextMenu(env.document.body), true)
+    env.document.getElementById('sakana-ctx-show').click()
+    assert.equal(env.document.getElementById('sakana-widget').style.display, 'block')
+    assert.equal(ctxMenu.style.display, 'none')
+    assert.equal(env.localStorage.getItem('BangumiSakanaWidget_collapsed'), 'false')
   })
 })

@@ -43,9 +43,9 @@
   }
 
   const VOICE_MODE_HINTS = {
-    standard: '等待当前语音播放完毕再触发下一段（原版行为）',
-    interrupt: '连拨立即打断重头播：哈-哈-Hello！',
-    overlap: '每次拨动叠加新音轨（最多 6 轨），静音/收起立即全停',
+    standard: '播完当前语音后再响应下一次拨动',
+    interrupt: '连续拨动时立即打断并重头播放',
+    overlap: '连续拨动时允许叠加播放多条语音',
   }
 
   // Ionicons 5 (512x512, stroke-width 32) to match native sakana-widget-z@1.0.3 icons identically
@@ -134,7 +134,6 @@
     return {
       widgetVisible: !hidden,
       restoreDotVisible: hidden,
-      dockRestoreVisible: hidden,
       mobileMode: mobile,
     }
   }
@@ -415,9 +414,98 @@
   const restoreDot = document.createElement('button')
   restoreDot.id = 'sakana-restore-dot'
   restoreDot.type = 'button'
-  restoreDot.setAttribute('aria-label', '点击显示石蒜挂件')
-  restoreDot.setAttribute('data-tooltip', '点击显示石蒜挂件')
-  restoreDot.title = '点击显示石蒜挂件'
+  restoreDot.setAttribute('aria-label', '恢复石蒜挂件')
+  restoreDot.setAttribute('data-tooltip', '恢复石蒜挂件')
+  restoreDot.title = '恢复石蒜挂件'
+
+  // Blank-area right-click mini context menu (shown only when widget is hidden/collapsed)
+  const contextMenu = document.createElement('div')
+  contextMenu.id = 'sakana-context-menu'
+  contextMenu.setAttribute('role', 'menu')
+  contextMenu.style.display = 'none'
+  contextMenu.dataset.open = 'false'
+  contextMenu.innerHTML = `
+    <button id="sakana-ctx-show" class="sakana-ctx-item" type="button" role="menuitem">显示石蒜小插件</button>
+    <button id="sakana-ctx-settings" class="sakana-ctx-item" type="button" role="menuitem">打开石蒜设置</button>
+  `
+
+  const NON_BLANK_TAGS = new Set([
+    'A',
+    'IMG',
+    'INPUT',
+    'TEXTAREA',
+    'SELECT',
+    'OPTION',
+    'BUTTON',
+    'LABEL',
+    'VIDEO',
+    'AUDIO',
+    'CANVAS',
+    'SVG',
+    'PATH',
+    'CODE',
+    'PRE',
+    'IFRAME',
+  ])
+
+  function hasDirectNonWhitespaceText(node) {
+    if (!node) return false
+    if (
+      Array.isArray(node.childNodes) ||
+      (node.childNodes && typeof node.childNodes.length === 'number')
+    ) {
+      for (const child of Array.from(node.childNodes)) {
+        if (child && child.nodeType === 3 && String(child.nodeValue || '').trim().length > 0) {
+          return true
+        }
+      }
+      return false
+    }
+    return false
+  }
+
+  function isBlankContextTarget(target) {
+    if (!target) return false
+    if (target === document.body || target === document.documentElement) {
+      return true
+    }
+
+    let cursor = target
+    while (cursor && cursor !== document.body && cursor !== document.documentElement) {
+      const tag = String(cursor.tagName || '').toUpperCase()
+      if (NON_BLANK_TAGS.has(tag)) return false
+      if (cursor.id === 'sakana-modal-backdrop' || cursor.id === 'sakana-context-menu') {
+        return false
+      }
+      if (
+        typeof cursor.getAttribute === 'function' &&
+        cursor.getAttribute('contenteditable') === 'true'
+      ) {
+        return false
+      }
+      cursor = cursor.parentNode
+    }
+
+    return !hasDirectNonWhitespaceText(target)
+  }
+
+  function hideContextMenu() {
+    contextMenu.style.display = 'none'
+    contextMenu.dataset.open = 'false'
+  }
+
+  function showContextMenu(clientX, clientY) {
+    const menuWidth = 168
+    const menuHeight = 84
+    const maxX = Math.max(8, (window.innerWidth || 1024) - menuWidth - 8)
+    const maxY = Math.max(8, (window.innerHeight || 768) - menuHeight - 8)
+    const left = Math.min(Math.max(8, Number(clientX) || 8), maxX)
+    const top = Math.min(Math.max(8, Number(clientY) || 8), maxY)
+    contextMenu.style.left = `${left}px`
+    contextMenu.style.top = `${top}px`
+    contextMenu.style.display = 'flex'
+    contextMenu.dataset.open = 'true'
+  }
 
   // Draft state for settings modal (applied only on Save)
   let modalDraft = { ...userSettings }
@@ -557,11 +645,6 @@
     setMuted(!userSettings.muted)
   }
 
-  const showSakanaWidgetBtn = document.createElement('li')
-  showSakanaWidgetBtn.id = 'show-sakana-widget-btn'
-  showSakanaWidgetBtn.className = 'last'
-  showSakanaWidgetBtn.innerHTML = '<a href="javascript:void(0)">显示石蒜</a>'
-
   function applyVisibilityState() {
     const vis = computeVisibility()
     const widgetEl = document.getElementById('sakana-widget') || el
@@ -581,7 +664,9 @@
           : vis.mobileMode
             ? 'mobile'
             : 'visible'
-    showSakanaWidgetBtn.style.display = vis.dockRestoreVisible ? '' : 'none'
+    if (vis.widgetVisible) {
+      hideContextMenu()
+    }
 
     if (widgetInstance && typeof widgetInstance._updateSize === 'function') {
       const targetSize = vis.mobileMode ? MOBILE_WIDGET_SIZE : DESKTOP_WIDGET_SIZE
@@ -622,9 +707,9 @@
       mobileExpanded = true
     }
     setCollapsed(false)
+    hideContextMenu()
   }
 
-  showSakanaWidgetBtn.onclick = restoreWidget
   restoreDot.onclick = restoreWidget
   restoreDot.addEventListener('keydown', (event) => {
     if (event.key === 'Enter' || event.key === ' ') {
@@ -652,10 +737,44 @@
   }
 
   window.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && modalBackdrop.dataset.open === 'true') {
-      closeSettingsModal()
+    if (event.key === 'Escape') {
+      if (modalBackdrop.dataset.open === 'true') {
+        closeSettingsModal()
+      }
+      if (contextMenu.dataset.open === 'true') {
+        hideContextMenu()
+      }
     }
   })
+
+  window.addEventListener('scroll', hideContextMenu, true)
+  window.addEventListener('resize', hideContextMenu)
+
+  if (typeof document.addEventListener === 'function') {
+    document.addEventListener('click', (event) => {
+      if (contextMenu.dataset.open !== 'true') return
+      let cursor = event && event.target
+      while (cursor) {
+        if (cursor === contextMenu) return
+        cursor = cursor.parentNode
+      }
+      hideContextMenu()
+    })
+
+    document.addEventListener('contextmenu', (event) => {
+      if (!isWidgetHidden()) return
+      if (modalBackdrop.dataset.open === 'true') return
+      const selection = typeof window.getSelection === 'function' ? window.getSelection() : null
+      if (selection && String(selection.toString ? selection.toString() : selection).trim()) {
+        return
+      }
+      if (!isBlankContextTarget(event && event.target)) return
+      if (event && typeof event.preventDefault === 'function') {
+        event.preventDefault()
+      }
+      showContextMenu(event.clientX, event.clientY)
+    })
+  }
 
   window.addEventListener('storage', (event) => {
     if (event.key === STORAGE_KEYS.muted) {
@@ -1161,6 +1280,50 @@
       opacity: 1;
       transform: translateX(-50%) translateY(0);
     }
+    #sakana-context-menu {
+      --sakana-ctx-surface: #ffffff;
+      --sakana-ctx-border: rgba(15, 23, 42, 0.1);
+      --sakana-ctx-text: #18181b;
+      --sakana-ctx-hover: rgba(240, 145, 153, 0.14);
+      --sakana-ctx-shadow: 0 12px 32px rgba(15, 23, 42, 0.18), 0 2px 6px rgba(15, 23, 42, 0.06);
+      position: fixed;
+      z-index: 10002;
+      min-width: 156px;
+      padding: 5px;
+      border-radius: 10px;
+      border: 1px solid var(--sakana-ctx-border);
+      background: var(--sakana-ctx-surface);
+      box-shadow: var(--sakana-ctx-shadow);
+      display: none;
+      flex-direction: column;
+      gap: 2px;
+      box-sizing: border-box;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    }
+    html[data-theme="dark"] #sakana-context-menu {
+      --sakana-ctx-surface: #1c1d22;
+      --sakana-ctx-border: rgba(255, 255, 255, 0.12);
+      --sakana-ctx-text: #f4f4f5;
+      --sakana-ctx-hover: rgba(240, 145, 153, 0.22);
+      --sakana-ctx-shadow: 0 16px 36px rgba(0, 0, 0, 0.55);
+    }
+    .sakana-ctx-item {
+      border: 0;
+      border-radius: 7px;
+      padding: 7px 12px;
+      background: transparent;
+      color: var(--sakana-ctx-text);
+      font-size: 13px;
+      font-weight: 500;
+      line-height: 1.3;
+      text-align: left;
+      cursor: pointer;
+      transition: background-color 0.14s ease, color 0.14s ease;
+    }
+    .sakana-ctx-item:hover {
+      background: var(--sakana-ctx-hover);
+      color: #f09199;
+    }
     @media (max-width: 700px) {
       #sakana-widget,
       #sakana-widget.sakana-mobile-mode {
@@ -1245,7 +1408,21 @@
   document.head.appendChild(css)
   document.body.appendChild(script)
   document.body.appendChild(modalBackdrop)
+  document.body.appendChild(contextMenu)
   document.body.appendChild(toastEl)
+
+  const ctxShowBtn = document.getElementById('sakana-ctx-show')
+  if (ctxShowBtn) {
+    ctxShowBtn.onclick = restoreWidget
+  }
+
+  const ctxSettingsBtn = document.getElementById('sakana-ctx-settings')
+  if (ctxSettingsBtn) {
+    ctxSettingsBtn.onclick = function () {
+      hideContextMenu()
+      openSettingsModal()
+    }
+  }
 
   // Wire modal interactions (click backdrop to close, segmented pills, switches, save/cancel)
   modalBackdrop.addEventListener('click', (event) => {
@@ -1296,11 +1473,5 @@
   const saveBtn = document.getElementById('sakana-setting-save-btn')
   if (saveBtn) {
     saveBtn.onclick = saveSettingsFromDraft
-  }
-
-  const dock = document.getElementById('dock')
-  const dockList = dock && dock.getElementsByTagName('ul')[0]
-  if (dockList) {
-    dockList.appendChild(showSakanaWidgetBtn)
   }
 })()

@@ -5,7 +5,7 @@ Verifies `index.user.js` directly inside a real Bangumi page (`https://bgm.tv/`)
 ## Sub-features
 
 - `live-bgm-mount` loads `sakana-widget-z@1.0.3` CSS/JS from jsDelivr and mounts `#sakana-widget` on `bgm.tv`.
-- `live-bgm-dock` appends `#show-sakana-widget-btn` (`显示石蒜`) inside `#dock ul`.
+- `live-bgm-restore` leaves `#dock` untouched and exposes `#sakana-restore-dot` + blank-area `#sakana-context-menu` whenever the widget is hidden.
 - `live-bgm-mute` toggles `#sakana-mute-btn` and persists `BangumiSakanaWidget_muted` in `bgm.tv` origin `localStorage`.
 
 ## How to get to it (user POV)

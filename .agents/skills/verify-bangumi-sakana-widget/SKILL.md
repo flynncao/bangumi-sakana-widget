@@ -9,7 +9,7 @@ Use this skill to verify `bangumi-sakana-widget` (`index.user.js`) the way a Ban
 
 ## Surface & Architecture
 
-- **Primary surface:** Browser UserScript (`index.user.js`) injected into `bgm.tv`, `bangumi.tv`, and `chii.in`, mounting `sakana-widget-z@1.0.3` into `#sakana-widget` with custom control buttons (`#sakana-mute-btn`, `#sakana-setting-btn`), settings modal (`#sakana-modal`), and Dock restore link (`#show-sakana-widget-btn`).
+- **Primary surface:** Browser UserScript (`index.user.js`) injected into `bgm.tv`, `bangumi.tv`, and `chii.in`, mounting `sakana-widget-z@1.0.3` into `#sakana-widget` with custom control buttons (`#sakana-mute-btn`, `#sakana-setting-btn`), redesigned settings modal (`#sakana-modal`), bottom-left restore dot (`#sakana-restore-dot`), and blank-area right-click menu (`#sakana-context-menu`) when hidden.
 - **Isolation:** Each local verification run binds an isolated localhost port and writes its PID/scratch files to `/tmp/verify-sakana-<run-id>/`, so concurrent runs never collide and never mutate a user's real Bangumi browser profile.
 
 ## Launch
@@ -48,7 +48,7 @@ Drive mapped features through the helper CLI or a browser tool (`agent-browser` 
   - Settings button: `#sakana-setting-btn` (`role="button"`, `aria-label="设置"`)
   - Settings modal: `#sakana-modal`, `#displayMode`, `#sakana-setting-save-btn`, `#sakana-setting-close-btn`
   - Widget root & audio: `#sakana-widget`, `#sakana-widget audio`
-  - Dock restore link: `#show-sakana-widget-btn`
+  - Restore controls when hidden: `#sakana-restore-dot` (`恢复石蒜挂件`) and blank-area right-click `#sakana-context-menu` (`#sakana-ctx-show`, `#sakana-ctx-settings`)
 - **Scripted end-to-end drive (real `index.user.js` executed in isolated DOM + live fixture server fetch):**
   ```bash
   EVIDENCE_DIR="$PWD/verification-evidence/${RUN_ID}"

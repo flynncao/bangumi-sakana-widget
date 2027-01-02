@@ -439,7 +439,8 @@ describe('control bar consistency, always-available restore corner dot, GitHub l
     assert.equal(widgetA.style.display, 'none')
     assert.equal(dotA.style.display, 'block')
     assert.equal(dotA.dataset.hiddenReason, 'permanent')
-    assert.equal(dotA.title, '点击显示石蒜挂件')
+    assert.equal(dotA.title, '恢复石蒜挂件')
+    assert.equal(afterPermReload.document.getElementById('show-sakana-widget-btn'), null)
 
     // Click corner dot -> immediately restores and clears permanent hide in localStorage
     dotA.click()
