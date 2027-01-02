@@ -128,6 +128,7 @@ async function cmdDoctor(args) {
       '--test',
       path.join(REPO_ROOT, 'tests/mute-button.test.js'),
       path.join(REPO_ROOT, 'tests/visibility-and-mobile.test.js'),
+      path.join(REPO_ROOT, 'tests/voice-and-modal.test.js'),
     ],
     { encoding: 'utf8' },
   )
@@ -166,6 +167,14 @@ function createHarness(userscriptSource, { initialStorage = {}, mobile = false }
     }
     sync(s) {
       this.set = new Set(String(s || '').split(/\s+/).filter(Boolean))
+    }
+    add(...names) {
+      for (const n of names) this.set.add(n)
+      this.el._className = Array.from(this.set).join(' ')
+    }
+    remove(...names) {
+      for (const n of names) this.set.delete(n)
+      this.el._className = Array.from(this.set).join(' ')
     }
     toggle(name, force) {
       const on = force === undefined ? !this.set.has(name) : Boolean(force)
@@ -220,17 +229,39 @@ function createHarness(userscriptSource, { initialStorage = {}, mobile = false }
     }
     set innerHTML(html) {
       this._innerHTML = String(html)
-      if (this.id === 'sakana-modal') {
+      if (this.id === 'sakana-modal-backdrop') {
         this.children = []
-        const sel = new El('select')
-        sel.id = 'displayMode'
-        const save = new El('a')
+        const modal = new El('div')
+        modal.id = 'sakana-modal'
+        this.appendChild(modal)
+        for (const [group, values] of [
+          ['displayMode', ['2', '1', '0']],
+          ['voiceMode', ['standard', 'interrupt', 'overlap']],
+          ['character', ['takina', 'chisato']],
+        ]) {
+          for (const val of values) {
+            const btn = new El('button')
+            btn.className = 'sakana-seg-btn'
+            btn.dataset.group = group
+            btn.dataset.value = val
+            modal.appendChild(btn)
+          }
+        }
+        const hint = new El('div')
+        hint.id = 'sakana-voice-hint'
+        modal.appendChild(hint)
+        const mutedToggle = new El('input')
+        mutedToggle.id = 'sakana-toggle-muted'
+        modal.appendChild(mutedToggle)
+        const collapsedToggle = new El('input')
+        collapsedToggle.id = 'sakana-toggle-collapsed'
+        modal.appendChild(collapsedToggle)
+        const save = new El('button')
         save.id = 'sakana-setting-save-btn'
-        const close = new El('a')
+        const close = new El('button')
         close.id = 'sakana-setting-close-btn'
-        this.appendChild(sel)
-        this.appendChild(save)
-        this.appendChild(close)
+        modal.appendChild(save)
+        modal.appendChild(close)
       }
     }
     appendChild(c) {
@@ -282,7 +313,11 @@ function createHarness(userscriptSource, { initialStorage = {}, mobile = false }
       return this.walk((el) => el.classList.contains(c))
     }
     querySelectorAll(sel) {
-      return sel === 'audio' ? this.getElementsByTagName('audio') : []
+      if (sel === 'audio') return this.getElementsByTagName('audio')
+      if (sel === '.sakana-seg-btn') return this.getElementsByClassName('sakana-seg-btn')
+      const m = sel.match(/^\[data-group="([^"]+)"\]$/)
+      if (m) return this.walk((el) => el.dataset.group === m[1])
+      return []
     }
   }
 
@@ -380,6 +415,8 @@ function createHarness(userscriptSource, { initialStorage = {}, mobile = false }
         localStorage,
         SakanaWidget: MockSakanaWidget,
         alert: (m) => alerts.push(m),
+        setTimeout: () => 1,
+        clearTimeout: () => {},
         console,
       })
       await new Promise((r) => setImmediate(r))
@@ -488,19 +525,22 @@ async function cmdDrive(args) {
     const h = createHarness(userscriptSource)
     await h.boot()
     const settingBtn = h.document.getElementById('sakana-setting-btn')
-    const modal = h.document.getElementById('sakana-modal')
+    const backdrop = h.document.getElementById('sakana-modal-backdrop')
     settingBtn.click()
-    assert.equal(modal.style.display, 'block')
-    h.document.getElementById('displayMode').value = '0'
+    assert.equal(backdrop.style.display, 'flex')
+    const segBtns = backdrop.querySelectorAll('.sakana-seg-btn')
+    segBtns.find((b) => b.dataset.group === 'displayMode' && b.dataset.value === '0').click()
+    segBtns.find((b) => b.dataset.group === 'voiceMode' && b.dataset.value === 'interrupt').click()
     h.document.getElementById('sakana-setting-save-btn').click()
     assert.equal(h.localStorage.getItem('BangumiSakanaWidget_displayMode'), '"0"')
-    assert.equal(h.location.reloaded, true)
+    assert.equal(h.localStorage.getItem('BangumiSakanaWidget_voiceMode'), '"interrupt"')
+    assert.equal(backdrop.style.display, 'none')
 
     steps.push({
       feature: 'settings-modal',
       passed: true,
       savedDisplayMode: h.localStorage.getItem('BangumiSakanaWidget_displayMode'),
-      reloadedOnSave: h.location.reloaded,
+      savedVoiceMode: h.localStorage.getItem('BangumiSakanaWidget_voiceMode'),
     })
   }
 

@@ -24,6 +24,14 @@ function createMockEnv({ initialStorage = {}, mobile = false } = {}) {
           .filter(Boolean),
       )
     }
+    add(...names) {
+      for (const n of names) this._set.add(n)
+      this.el._className = Array.from(this._set).join(' ')
+    }
+    remove(...names) {
+      for (const n of names) this._set.delete(n)
+      this.el._className = Array.from(this._set).join(' ')
+    }
     toggle(name, force) {
       const on = force === undefined ? !this._set.has(name) : Boolean(force)
       if (on) this._set.add(name)
@@ -84,20 +92,42 @@ function createMockEnv({ initialStorage = {}, mobile = false } = {}) {
     }
     set innerHTML(html) {
       this._innerHTML = String(html)
-      if (this.id === 'sakana-modal') {
+      if (this.id === 'sakana-modal-backdrop') {
         this.children = []
-        const select = new MockElement('select')
-        select.id = 'displayMode'
-        const collapsedCheckbox = new MockElement('input')
-        collapsedCheckbox.id = 'sakana-collapsed-checkbox'
-        const saveBtn = new MockElement('a')
+        const modal = new MockElement('div')
+        modal.id = 'sakana-modal'
+        this.appendChild(modal)
+        const closeIcon = new MockElement('button')
+        closeIcon.id = 'sakana-modal-close-icon'
+        modal.appendChild(closeIcon)
+        for (const [group, values] of [
+          ['displayMode', ['2', '1', '0']],
+          ['voiceMode', ['standard', 'interrupt', 'overlap']],
+          ['character', ['takina', 'chisato']],
+        ]) {
+          for (const val of values) {
+            const btn = new MockElement('button')
+            btn.className = 'sakana-seg-btn'
+            btn.dataset.group = group
+            btn.dataset.value = val
+            modal.appendChild(btn)
+          }
+        }
+        const hint = new MockElement('div')
+        hint.id = 'sakana-voice-hint'
+        modal.appendChild(hint)
+        const mutedToggle = new MockElement('input')
+        mutedToggle.id = 'sakana-toggle-muted'
+        modal.appendChild(mutedToggle)
+        const collapsedToggle = new MockElement('input')
+        collapsedToggle.id = 'sakana-toggle-collapsed'
+        modal.appendChild(collapsedToggle)
+        const saveBtn = new MockElement('button')
         saveBtn.id = 'sakana-setting-save-btn'
-        const closeBtn = new MockElement('a')
+        const closeBtn = new MockElement('button')
         closeBtn.id = 'sakana-setting-close-btn'
-        this.appendChild(select)
-        this.appendChild(collapsedCheckbox)
-        this.appendChild(saveBtn)
-        this.appendChild(closeBtn)
+        modal.appendChild(saveBtn)
+        modal.appendChild(closeBtn)
       }
     }
 
@@ -179,7 +209,11 @@ function createMockEnv({ initialStorage = {}, mobile = false } = {}) {
       return this._walk((el) => el.classList.contains(cls))
     }
     querySelectorAll(sel) {
-      return sel === 'audio' ? this.getElementsByTagName('audio') : []
+      if (sel === 'audio') return this.getElementsByTagName('audio')
+      if (sel === '.sakana-seg-btn') return this.getElementsByClassName('sakana-seg-btn')
+      const m = sel.match(/^\[data-group="([^"]+)"\]$/)
+      if (m) return this._walk((el) => el.dataset.group === m[1])
+      return []
     }
   }
 
@@ -346,6 +380,8 @@ function createMockEnv({ initialStorage = {}, mobile = false } = {}) {
         localStorage,
         SakanaWidget: MockSakanaWidget,
         alert: () => {},
+        setTimeout: () => 1,
+        clearTimeout: () => {},
         console,
       })
       await new Promise((r) => setImmediate(r))
@@ -385,7 +421,11 @@ describe('control bar consistency, always-available restore corner dot, GitHub l
     const permEnv = createMockEnv({ mobile: false })
     await permEnv.boot()
     permEnv.document.getElementById('sakana-setting-btn').click()
-    permEnv.document.getElementById('displayMode').value = '0'
+    const permBtn = permEnv.document
+      .getElementById('sakana-modal-backdrop')
+      .querySelectorAll('.sakana-seg-btn')
+      .find((b) => b.dataset.group === 'displayMode' && b.dataset.value === '0')
+    permBtn.click()
     permEnv.document.getElementById('sakana-setting-save-btn').click()
 
     const afterPermReload = createMockEnv({

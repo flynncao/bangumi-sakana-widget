@@ -21,19 +21,31 @@
   }
 
   const NAMESPACE = 'BangumiSakanaWidget'
+  const VERSION = 'v0.0.5'
   const REPO_URL = 'https://github.com/flynncao/bangumi-sakana-widget'
+  const MAX_OVERLAP_AUDIOS = 6
+  const VALID_VOICE_MODES = new Set(['standard', 'interrupt', 'overlap'])
+
   const STORAGE_KEYS = {
     muted: `${NAMESPACE}_muted`,
     displayMode: `${NAMESPACE}_displayMode`,
     collapsed: `${NAMESPACE}_collapsed`,
     character: `${NAMESPACE}_character`,
+    voiceMode: `${NAMESPACE}_voiceMode`,
   }
 
   const DEFAULT_SETTINGS = {
     muted: false,
-    displayMode: '1', // '0' for permanent hide, '1' for compact corner dot on mobile, '2' for always show
+    displayMode: '1', // '0' permanent hide, '1' corner dot on mobile, '2' always show
     collapsed: false, // persisted collapse state when user closes the widget
     character: 'takina', // last selected character ('takina' | 'chisato')
+    voiceMode: 'standard', // 'standard' | 'interrupt' | 'overlap'
+  }
+
+  const VOICE_MODE_HINTS = {
+    standard: '等待当前语音播放完毕再触发下一段（原版行为）',
+    interrupt: '连拨立即打断重头播：哈-哈-Hello！',
+    overlap: '每次拨动叠加新音轨（最多 6 轨），静音/收起立即全停',
   }
 
   // Ionicons 5 (512x512, stroke-width 32) to match native sakana-widget-z@1.0.3 icons identically
@@ -66,6 +78,11 @@
     }
   }
 
+  function normalizeVoiceMode(mode) {
+    const normalized = String(mode || '').trim()
+    return VALID_VOICE_MODES.has(normalized) ? normalized : DEFAULT_SETTINGS.voiceMode
+  }
+
   async function initStorage() {
     for (const key of Object.keys(DEFAULT_SETTINGS)) {
       const value = getLocalStorageKey(key)
@@ -90,10 +107,13 @@
     displayMode: String(await getStorageKey('displayMode')),
     collapsed: Boolean(await getStorageKey('collapsed')),
     character: String((await getStorageKey('character')) || DEFAULT_SETTINGS.character),
+    voiceMode: normalizeVoiceMode(await getStorageKey('voiceMode')),
   }
 
   let mobileExpanded = false
   let widgetInstance = null
+  let toastTimer = null
+  const activeOverlapAudios = new Set()
 
   function isMobileViewport() {
     return Boolean(mediaQueryResult && mediaQueryResult.matches)
@@ -119,6 +139,27 @@
     }
   }
 
+  function silenceAudioElement(audio) {
+    if (!audio) return
+    audio.muted = true
+    audio.volume = 0
+    if (typeof audio.pause === 'function') {
+      audio.pause()
+    }
+    try {
+      audio.currentTime = 0
+    } catch {
+      // Ignore if audio metadata is not loaded yet
+    }
+  }
+
+  function stopOverlapAudios() {
+    for (const clone of Array.from(activeOverlapAudios)) {
+      silenceAudioElement(clone)
+      activeOverlapAudios.delete(clone)
+    }
+  }
+
   function collectWidgetAudioElements() {
     const audioSet = new Set()
     if (widgetInstance && widgetInstance._domAudio) {
@@ -138,11 +179,7 @@
     if (typeof audio.addEventListener === 'function') {
       audio.addEventListener('play', () => {
         if (userSettings.muted || isWidgetHidden()) {
-          audio.muted = true
-          audio.volume = 0
-          if (typeof audio.pause === 'function') {
-            audio.pause()
-          }
+          silenceAudioElement(audio)
         }
       })
     }
@@ -151,21 +188,73 @@
 
   function applyMuteState(muted) {
     const isMuted = Boolean(muted) || isWidgetHidden()
+    if (isMuted) {
+      stopOverlapAudios()
+    }
     for (const audio of collectWidgetAudioElements()) {
       attachAudioGuard(audio)
       audio.muted = isMuted
       audio.volume = isMuted ? 0 : 1
       if (isMuted) {
-        if (typeof audio.pause === 'function') {
-          audio.pause()
-        }
-        try {
-          audio.currentTime = 0
-        } catch {
-          // Ignore if audio metadata is not loaded yet
-        }
+        silenceAudioElement(audio)
       }
     }
+  }
+
+  function shouldTriggerAudio(instance) {
+    if (!instance || !instance._domAudio) return false
+    const state = instance._state
+    if (!state) return true
+    if (instance._char === 'chisato') {
+      return Math.abs(state.r) <= 4 && Math.abs(state.y) >= 20
+    }
+    if (instance._char === 'takina') {
+      return Math.abs(state.y) <= 12 || state.r >= 3 * Math.abs(state.y)
+    }
+    return true
+  }
+
+  function safePlay(audio) {
+    if (!audio || typeof audio.play !== 'function') return
+    try {
+      const result = audio.play()
+      if (result && typeof result.catch === 'function') {
+        result.catch(() => {})
+      }
+    } catch {
+      // Ignore autoplay rejections
+    }
+  }
+
+  function spawnOverlapAudio(instance) {
+    const baseAudio = instance._domAudio
+    const src = (baseAudio && (baseAudio.currentSrc || baseAudio.src)) || instance._audio || ''
+    if (!src) return
+
+    while (activeOverlapAudios.size >= MAX_OVERLAP_AUDIOS) {
+      const oldest = activeOverlapAudios.values().next().value
+      if (!oldest) break
+      silenceAudioElement(oldest)
+      activeOverlapAudios.delete(oldest)
+    }
+
+    const clone = typeof Audio === 'function' ? new Audio(src) : document.createElement('audio')
+    clone.src = src
+    clone.loop = false
+    clone.muted = false
+    clone.volume = 1
+    attachAudioGuard(clone)
+
+    const cleanup = () => {
+      activeOverlapAudios.delete(clone)
+    }
+    if (typeof clone.addEventListener === 'function') {
+      clone.addEventListener('ended', cleanup)
+      clone.addEventListener('error', cleanup)
+    }
+
+    activeOverlapAudios.add(clone)
+    safePlay(clone)
   }
 
   function patchWidgetControls(instance, ctrlBar) {
@@ -179,6 +268,34 @@
           return
         }
         applyMuteState(false)
+
+        if (userSettings.voiceMode === 'interrupt') {
+          if (!shouldTriggerAudio(instance)) return
+          stopOverlapAudios()
+          const audio = instance._domAudio
+          if (audio) {
+            if (typeof audio.pause === 'function') {
+              audio.pause()
+            }
+            try {
+              audio.currentTime = 0
+            } catch {
+              // Ignore if audio metadata not ready
+            }
+            audio.muted = false
+            audio.volume = 1
+            safePlay(audio)
+          }
+          return
+        }
+
+        if (userSettings.voiceMode === 'overlap') {
+          if (!shouldTriggerAudio(instance)) return
+          spawnOverlapAudio(instance)
+          return
+        }
+
+        // Standard mode: native sakana-widget-z behavior
         return originalPlayAudio()
       }
     }
@@ -193,9 +310,19 @@
             setStorageKey('character', nextChar)
           }
         }
+        stopOverlapAudios()
         applyMuteState(userSettings.muted)
         return result
       }
+    }
+
+    // Enable audio playback on mobile touchend (upstream sakana-widget-z only wired mouseup)
+    if (instance._domImage && typeof instance._domImage.addEventListener === 'function') {
+      instance._domImage.addEventListener('touchend', () => {
+        if (typeof instance._playAudio === 'function') {
+          instance._playAudio()
+        }
+      })
     }
 
     if (instance._domCtrlPerson) {
@@ -222,7 +349,6 @@
     }
 
     // Intercept built-in close button (×) so collapsing persists across reloads
-    // instead of permanently unmounting only for the current page view.
     if (typeof instance.unmount === 'function') {
       instance._originalUnmount = instance.unmount.bind(instance)
       instance.unmount = function () {
@@ -264,21 +390,126 @@
     instance.__sakanaPatched = true
   }
 
-  // Initialize the widgets
+  // Initialize DOM elements
   const el = document.createElement('div')
   const script = document.createElement('script')
   const css = document.createElement('link')
   const style = document.createElement('style')
-  const modal = document.createElement('div')
+  const modalBackdrop = document.createElement('div')
+  const toastEl = document.createElement('div')
+
+  toastEl.id = 'sakana-toast'
+  toastEl.setAttribute('role', 'status')
+  toastEl.setAttribute('aria-live', 'polite')
+
+  function showToast(message) {
+    toastEl.textContent = message
+    toastEl.classList.add('is-visible')
+    if (toastTimer) clearTimeout(toastTimer)
+    toastTimer = setTimeout(() => {
+      toastEl.classList.remove('is-visible')
+    }, 1800)
+  }
 
   // Subtle always-available corner dot to restore the widget when hidden or collapsed
-  // Works natively in Bangumi 超合金组件 and Tampermonkey without GM menu APIs.
   const restoreDot = document.createElement('button')
   restoreDot.id = 'sakana-restore-dot'
   restoreDot.type = 'button'
   restoreDot.setAttribute('aria-label', '点击显示石蒜挂件')
   restoreDot.setAttribute('data-tooltip', '点击显示石蒜挂件')
   restoreDot.title = '点击显示石蒜挂件'
+
+  // Draft state for settings modal (applied only on Save)
+  let modalDraft = { ...userSettings }
+
+  function renderSegmentedGroup(groupName, selectedValue) {
+    const buttons =
+      typeof modalBackdrop.querySelectorAll === 'function'
+        ? modalBackdrop.querySelectorAll(`[data-group="${groupName}"]`)
+        : []
+    for (const btn of buttons) {
+      const isSelected = btn.dataset.value === String(selectedValue)
+      btn.setAttribute('aria-checked', String(isSelected))
+      btn.classList.toggle('is-active', isSelected)
+    }
+    if (groupName === 'voiceMode') {
+      const hintEl = document.getElementById('sakana-voice-hint')
+      if (hintEl) {
+        hintEl.textContent = VOICE_MODE_HINTS[selectedValue] || VOICE_MODE_HINTS.standard
+      }
+    }
+  }
+
+  function syncModalFromDraft() {
+    renderSegmentedGroup('displayMode', modalDraft.displayMode)
+    renderSegmentedGroup('voiceMode', modalDraft.voiceMode)
+    renderSegmentedGroup('character', modalDraft.character)
+    const mutedToggle = document.getElementById('sakana-toggle-muted')
+    if (mutedToggle) {
+      mutedToggle.checked = Boolean(modalDraft.muted)
+      mutedToggle.setAttribute('aria-checked', String(Boolean(modalDraft.muted)))
+    }
+    const collapsedToggle = document.getElementById('sakana-toggle-collapsed')
+    if (collapsedToggle) {
+      collapsedToggle.checked = Boolean(modalDraft.collapsed)
+      collapsedToggle.setAttribute('aria-checked', String(Boolean(modalDraft.collapsed)))
+    }
+  }
+
+  function openSettingsModal() {
+    modalDraft = {
+      muted: Boolean(userSettings.muted),
+      displayMode: String(userSettings.displayMode),
+      collapsed: Boolean(userSettings.collapsed),
+      character: String(userSettings.character),
+      voiceMode: normalizeVoiceMode(userSettings.voiceMode),
+    }
+    syncModalFromDraft()
+    modalBackdrop.style.display = 'flex'
+    modalBackdrop.dataset.open = 'true'
+  }
+
+  function closeSettingsModal() {
+    modalBackdrop.style.display = 'none'
+    modalBackdrop.dataset.open = 'false'
+  }
+
+  function setVoiceMode(nextMode, { persist = true } = {}) {
+    const normalized = normalizeVoiceMode(nextMode)
+    userSettings.voiceMode = normalized
+    if (normalized !== 'overlap') {
+      stopOverlapAudios()
+    }
+    if (persist) {
+      setStorageKey('voiceMode', normalized)
+    }
+  }
+
+  function saveSettingsFromDraft() {
+    userSettings.displayMode = String(modalDraft.displayMode)
+    setStorageKey('displayMode', userSettings.displayMode)
+
+    setVoiceMode(modalDraft.voiceMode, { persist: true })
+    setMuted(modalDraft.muted, { persist: true })
+    setCollapsed(modalDraft.collapsed, { persist: true })
+
+    if (modalDraft.character && modalDraft.character !== userSettings.character) {
+      userSettings.character = modalDraft.character
+      setStorageKey('character', modalDraft.character)
+      if (
+        widgetInstance &&
+        typeof widgetInstance.setCharacter === 'function' &&
+        typeof SakanaWidget !== 'undefined' &&
+        SakanaWidget.getCharacter(modalDraft.character)
+      ) {
+        widgetInstance.setCharacter(modalDraft.character)
+      }
+    }
+
+    applyVisibilityState()
+    closeSettingsModal()
+    showToast('设置已保存')
+  }
 
   const settingBtn = document.createElement('div')
   settingBtn.id = 'sakana-setting-btn'
@@ -288,16 +519,6 @@
   settingBtn.title = '设置'
   settingBtn.setAttribute('aria-label', '设置')
   settingBtn.innerHTML = ICONS.settings
-  const openSettingsModal = function () {
-    const modalEl = document.getElementById('sakana-modal')
-    if (modalEl && modalEl.style.display === 'none') {
-      const displaySelect = document.getElementById('displayMode')
-      if (displaySelect) displaySelect.value = userSettings.displayMode
-      const collapsedCheckbox = document.getElementById('sakana-collapsed-checkbox')
-      if (collapsedCheckbox) collapsedCheckbox.checked = userSettings.collapsed
-      modalEl.style.display = 'block'
-    }
-  }
   settingBtn.onclick = openSettingsModal
   settingBtn.addEventListener('keydown', (event) => {
     if (event.key === 'Enter' || event.key === ' ') {
@@ -347,6 +568,7 @@
     widgetEl.style.display = vis.widgetVisible ? 'block' : 'none'
     widgetEl.dataset.collapsed = String(Boolean(userSettings.collapsed))
     widgetEl.dataset.mobile = String(Boolean(vis.mobileMode))
+    widgetEl.dataset.voiceMode = userSettings.voiceMode
     widgetEl.classList.toggle('sakana-mobile-mode', Boolean(vis.mobileMode))
 
     restoreDot.style.display = vis.restoreDotVisible ? 'block' : 'none'
@@ -429,6 +651,12 @@
     })
   }
 
+  window.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && modalBackdrop.dataset.open === 'true') {
+      closeSettingsModal()
+    }
+  })
+
   window.addEventListener('storage', (event) => {
     if (event.key === STORAGE_KEYS.muted) {
       try {
@@ -448,6 +676,15 @@
       try {
         const nextMode = event.newValue !== null ? String(JSON.parse(event.newValue)) : '1'
         userSettings.displayMode = nextMode
+        applyVisibilityState()
+      } catch {
+        // Ignore malformed external storage payloads
+      }
+    } else if (event.key === STORAGE_KEYS.voiceMode) {
+      try {
+        const nextVoice =
+          event.newValue !== null ? String(JSON.parse(event.newValue)) : DEFAULT_SETTINGS.voiceMode
+        setVoiceMode(nextVoice, { persist: false })
         applyVisibilityState()
       } catch {
         // Ignore malformed external storage payloads
@@ -475,28 +712,71 @@
     }
   })
 
-  modal.id = 'sakana-modal'
-  modal.style.display = 'none'
-  modal.innerHTML = `
-    <div class="sakana-modal-content">
-      <h1>设置</h1>
-      <br>
-      <div class="sakana-modal-item">
-        <label for="displayMode">小组件显示模式:</label>
-        <select id="displayMode">
-          <option value="0">永久隐藏（保留左下角小圆点）</option>
-          <option value="1">移动端收起为小圆点（推荐）</option>
-          <option value="2">始终展开</option>
-        </select>
+  // Modern Pure HTML+CSS Settings Modal (no native <select>)
+  modalBackdrop.id = 'sakana-modal-backdrop'
+  modalBackdrop.style.display = 'none'
+  modalBackdrop.dataset.open = 'false'
+  modalBackdrop.innerHTML = `
+    <div id="sakana-modal" class="sakana-card" role="dialog" aria-modal="true" aria-labelledby="sakana-modal-title">
+      <div class="sakana-card-header">
+        <div class="sakana-card-title-wrap">
+          <h2 id="sakana-modal-title" class="sakana-card-title">石蒜挂件设置</h2>
+          <span class="sakana-version-badge">${VERSION}</span>
+        </div>
+        <button id="sakana-modal-close-icon" class="sakana-icon-close" type="button" aria-label="关闭设置" title="关闭">×</button>
       </div>
-      <div class="sakana-modal-item">
-        <label for="sakana-collapsed-checkbox">
-          <input id="sakana-collapsed-checkbox" type="checkbox" />
-          彻底收起（刷新页面不再弹出）
-        </label>
+      <div class="sakana-card-body">
+        <div class="sakana-field">
+          <div class="sakana-field-label">显示策略</div>
+          <div class="sakana-segmented" role="radiogroup" aria-label="显示策略">
+            <button type="button" class="sakana-seg-btn" role="radio" data-group="displayMode" data-value="2">常驻显示</button>
+            <button type="button" class="sakana-seg-btn" role="radio" data-group="displayMode" data-value="1">移动端收为小圆点</button>
+            <button type="button" class="sakana-seg-btn" role="radio" data-group="displayMode" data-value="0">永久隐藏</button>
+          </div>
+        </div>
+        <div class="sakana-field">
+          <div class="sakana-field-label">语音模式</div>
+          <div class="sakana-segmented" role="radiogroup" aria-label="语音模式">
+            <button type="button" class="sakana-seg-btn" role="radio" data-group="voiceMode" data-value="standard">标准</button>
+            <button type="button" class="sakana-seg-btn" role="radio" data-group="voiceMode" data-value="interrupt">鬼畜打断</button>
+            <button type="button" class="sakana-seg-btn" role="radio" data-group="voiceMode" data-value="overlap">混沌叠加</button>
+          </div>
+          <div id="sakana-voice-hint" class="sakana-field-hint">${VOICE_MODE_HINTS.standard}</div>
+        </div>
+        <div class="sakana-field">
+          <div class="sakana-field-label">默认角色</div>
+          <div class="sakana-segmented" role="radiogroup" aria-label="默认角色">
+            <button type="button" class="sakana-seg-btn" role="radio" data-group="character" data-value="takina">泷奈 Takina</button>
+            <button type="button" class="sakana-seg-btn" role="radio" data-group="character" data-value="chisato">千束 Chisato</button>
+          </div>
+        </div>
+        <div class="sakana-switches">
+          <label class="sakana-switch-row" for="sakana-toggle-muted">
+            <span class="sakana-switch-text">
+              <span class="sakana-switch-title">静音开关</span>
+              <span class="sakana-switch-desc">与控制栏静音按钮同步，静默全部语音模式</span>
+            </span>
+            <span class="sakana-switch">
+              <input id="sakana-toggle-muted" type="checkbox" role="switch" />
+              <span class="sakana-switch-track"></span>
+            </span>
+          </label>
+          <label class="sakana-switch-row" for="sakana-toggle-collapsed">
+            <span class="sakana-switch-text">
+              <span class="sakana-switch-title">当前收起为左下角小圆点</span>
+              <span class="sakana-switch-desc">刷新页面保持收起，随时点击左下角小圆点恢复</span>
+            </span>
+            <span class="sakana-switch">
+              <input id="sakana-toggle-collapsed" type="checkbox" role="switch" />
+              <span class="sakana-switch-track"></span>
+            </span>
+          </label>
+        </div>
       </div>
-      <br>
-      <p class="sakana-modal-item"><a id="sakana-setting-save-btn" class="button">保存</a><a id="sakana-setting-close-btn" class="button">关闭</a></p>
+      <div class="sakana-card-footer">
+        <button id="sakana-setting-close-btn" class="sakana-btn sakana-btn-secondary" type="button">取消</button>
+        <button id="sakana-setting-save-btn" class="sakana-btn sakana-btn-primary" type="button">保存设置</button>
+      </div>
     </div>
   `
 
@@ -602,38 +882,284 @@
       opacity: 1;
       transform: translateY(-50%) translateX(0);
     }
-    #sakana-modal {
-      display: none;
+
+    /* Modern Pure HTML+CSS Settings Modal */
+    #sakana-modal-backdrop {
+      --sakana-surface: #ffffff;
+      --sakana-surface-muted: #f3f4f6;
+      --sakana-border: rgba(15, 23, 42, 0.09);
+      --sakana-text: #18181b;
+      --sakana-text-muted: #64748b;
+      --sakana-accent: #f09199;
+      --sakana-accent-hover: #e57983;
+      --sakana-accent-soft: rgba(240, 145, 153, 0.15);
+      --sakana-switch-off: #d4d4d8;
+      --sakana-shadow: 0 22px 54px rgba(15, 23, 42, 0.2), 0 2px 10px rgba(15, 23, 42, 0.06);
       position: fixed;
-      z-index: 100;
-      left: 50vw;
-      top: 50vh;
-      transform: translate(-50%, -50%);
-      width: min(92vw, 360px);
-      min-height: 189px;
-      max-height: 85vh;
+      inset: 0;
+      z-index: 10000;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      background: rgba(15, 23, 42, 0.4);
+      backdrop-filter: blur(4px);
+      -webkit-backdrop-filter: blur(4px);
+      box-sizing: border-box;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    }
+    html[data-theme="dark"] #sakana-modal-backdrop {
+      --sakana-surface: #1c1d22;
+      --sakana-surface-muted: #272932;
+      --sakana-border: rgba(255, 255, 255, 0.1);
+      --sakana-text: #f4f4f5;
+      --sakana-text-muted: #a1a1aa;
+      --sakana-accent: #f09199;
+      --sakana-accent-hover: #f3a4ab;
+      --sakana-accent-soft: rgba(240, 145, 153, 0.2);
+      --sakana-switch-off: #3f3f46;
+      --sakana-shadow: 0 26px 64px rgba(0, 0, 0, 0.58);
+      background: rgba(0, 0, 0, 0.58);
+    }
+    #sakana-modal.sakana-card {
+      width: min(92vw, 424px);
+      max-height: 88vh;
       overflow-y: auto;
-      background-color: rgba(0, 0, 0, 0.85);
-      color: #eee;
-      border-radius: 6px;
+      background: var(--sakana-surface);
+      color: var(--sakana-text);
+      border: 1px solid var(--sakana-border);
+      border-radius: 16px;
+      box-shadow: var(--sakana-shadow);
+      box-sizing: border-box;
+      text-align: left;
     }
-    .sakana-modal-content {
-      background-color: transparent;
-      margin: 5% auto;
-      padding: 20px;
-      width: 88%;
+    .sakana-card-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 16px 20px 14px;
+      border-bottom: 1px solid var(--sakana-border);
     }
-    .sakana-modal-item {
+    .sakana-card-title-wrap {
       display: flex;
       align-items: center;
       gap: 8px;
-      margin: 10px 0;
-      flex-wrap: wrap;
     }
-    .sakana-modal-item .button {
-      font-size: 1.15rem;
-      margin-right: 10px;
+    .sakana-card-title {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 600;
+      line-height: 1.3;
+      color: var(--sakana-text);
+    }
+    .sakana-version-badge {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--sakana-accent-soft);
+      color: var(--sakana-accent);
+      letter-spacing: 0.02em;
+    }
+    .sakana-icon-close {
+      width: 30px;
+      height: 30px;
+      border: 0;
+      border-radius: 999px;
+      background: transparent;
+      color: var(--sakana-text-muted);
+      font-size: 20px;
+      line-height: 1;
       cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0;
+      transition: background-color 0.15s ease, color 0.15s ease;
+    }
+    .sakana-icon-close:hover {
+      background: var(--sakana-surface-muted);
+      color: var(--sakana-text);
+    }
+    .sakana-card-body {
+      padding: 16px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .sakana-field {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .sakana-field-label {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--sakana-text);
+    }
+    .sakana-field-hint {
+      font-size: 12px;
+      line-height: 1.45;
+      color: var(--sakana-text-muted);
+    }
+    .sakana-segmented {
+      display: grid;
+      grid-auto-flow: column;
+      grid-auto-columns: 1fr;
+      gap: 4px;
+      padding: 4px;
+      border-radius: 12px;
+      background: var(--sakana-surface-muted);
+      border: 1px solid var(--sakana-border);
+    }
+    .sakana-seg-btn {
+      border: 0;
+      border-radius: 8px;
+      padding: 7px 10px;
+      font-size: 12.5px;
+      font-weight: 500;
+      line-height: 1.25;
+      color: var(--sakana-text-muted);
+      background: transparent;
+      cursor: pointer;
+      transition: background-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .sakana-seg-btn:hover {
+      color: var(--sakana-text);
+    }
+    .sakana-seg-btn.is-active {
+      background: var(--sakana-accent);
+      color: #ffffff;
+      font-weight: 600;
+      box-shadow: 0 2px 8px rgba(240, 145, 153, 0.35);
+    }
+    .sakana-switches {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding-top: 2px;
+    }
+    .sakana-switch-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 12px;
+      border-radius: 12px;
+      background: var(--sakana-surface-muted);
+      border: 1px solid var(--sakana-border);
+      cursor: pointer;
+      user-select: none;
+    }
+    .sakana-switch-text {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .sakana-switch-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--sakana-text);
+    }
+    .sakana-switch-desc {
+      font-size: 11.5px;
+      color: var(--sakana-text-muted);
+      line-height: 1.35;
+    }
+    .sakana-switch {
+      position: relative;
+      display: inline-flex;
+      flex-shrink: 0;
+      width: 42px;
+      height: 24px;
+    }
+    .sakana-switch input {
+      position: absolute;
+      opacity: 0;
+      width: 0;
+      height: 0;
+    }
+    .sakana-switch-track {
+      position: absolute;
+      inset: 0;
+      border-radius: 999px;
+      background: var(--sakana-switch-off);
+      transition: background-color 0.18s ease;
+    }
+    .sakana-switch-track::after {
+      content: '';
+      position: absolute;
+      top: 3px;
+      left: 3px;
+      width: 18px;
+      height: 18px;
+      border-radius: 999px;
+      background: #ffffff;
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.22);
+      transition: transform 0.18s ease;
+    }
+    .sakana-switch input:checked + .sakana-switch-track {
+      background: var(--sakana-accent);
+    }
+    .sakana-switch input:checked + .sakana-switch-track::after {
+      transform: translateX(18px);
+    }
+    .sakana-card-footer {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 10px;
+      padding: 12px 20px 16px;
+      border-top: 1px solid var(--sakana-border);
+    }
+    .sakana-btn {
+      border-radius: 999px;
+      padding: 8px 18px;
+      font-size: 13px;
+      font-weight: 600;
+      line-height: 1.2;
+      cursor: pointer;
+      transition: background-color 0.15s ease, transform 0.12s ease, opacity 0.15s ease;
+    }
+    .sakana-btn-secondary {
+      border: 1px solid var(--sakana-border);
+      background: var(--sakana-surface-muted);
+      color: var(--sakana-text);
+    }
+    .sakana-btn-secondary:hover {
+      opacity: 0.85;
+    }
+    .sakana-btn-primary {
+      border: 0;
+      background: var(--sakana-accent);
+      color: #ffffff;
+      box-shadow: 0 4px 12px rgba(240, 145, 153, 0.35);
+    }
+    .sakana-btn-primary:hover {
+      background: var(--sakana-accent-hover);
+    }
+    #sakana-toast {
+      position: fixed;
+      left: 50%;
+      bottom: 28px;
+      transform: translateX(-50%) translateY(10px);
+      z-index: 10001;
+      padding: 8px 16px;
+      border-radius: 999px;
+      background: rgba(24, 24, 27, 0.9);
+      color: #ffffff;
+      font-size: 13px;
+      font-weight: 500;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.18s ease, transform 0.18s ease;
+    }
+    #sakana-toast.is-visible {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
     }
     @media (max-width: 700px) {
       #sakana-widget,
@@ -659,6 +1185,14 @@
         bottom: calc(14px + env(safe-area-inset-bottom, 0px));
         width: 16px;
         height: 16px;
+      }
+      #sakana-modal.sakana-card {
+        width: min(94vw, 400px);
+        border-radius: 14px;
+      }
+      .sakana-seg-btn {
+        font-size: 12px;
+        padding: 8px 6px;
       }
     }
   `
@@ -706,47 +1240,62 @@
     applyVisibilityState()
   }
 
-  // Append the elements
+  // Append elements
   document.head.appendChild(style)
   document.head.appendChild(css)
   document.body.appendChild(script)
-  document.body.appendChild(modal)
+  document.body.appendChild(modalBackdrop)
+  document.body.appendChild(toastEl)
 
-  const saveBtn = document.getElementById('sakana-setting-save-btn')
-  if (saveBtn) {
-    saveBtn.onclick = function () {
-      const displaySelect = document.getElementById('displayMode')
-      if (displaySelect) {
-        userSettings.displayMode = String(displaySelect.value)
-        setStorageKey('displayMode', userSettings.displayMode)
-      }
-      const collapsedCheckbox = document.getElementById('sakana-collapsed-checkbox')
-      if (collapsedCheckbox) {
-        userSettings.collapsed = Boolean(collapsedCheckbox.checked)
-        setStorageKey('collapsed', userSettings.collapsed)
-      }
-      alert('设置已保存')
-      const modalEl = document.getElementById('sakana-modal')
-      if (modalEl) {
-        modalEl.style.display = 'none'
-      }
-      window.location.reload()
+  // Wire modal interactions (click backdrop to close, segmented pills, switches, save/cancel)
+  modalBackdrop.addEventListener('click', (event) => {
+    if (event.target === modalBackdrop) {
+      closeSettingsModal()
     }
+  })
+
+  if (typeof modalBackdrop.querySelectorAll === 'function') {
+    for (const segBtn of modalBackdrop.querySelectorAll('.sakana-seg-btn')) {
+      segBtn.addEventListener('click', () => {
+        const group = segBtn.dataset.group
+        const value = segBtn.dataset.value
+        if (group && value !== undefined) {
+          modalDraft[group] = value
+          renderSegmentedGroup(group, value)
+        }
+      })
+    }
+  }
+
+  const mutedToggle = document.getElementById('sakana-toggle-muted')
+  if (mutedToggle) {
+    mutedToggle.addEventListener('change', () => {
+      modalDraft.muted = Boolean(mutedToggle.checked)
+      mutedToggle.setAttribute('aria-checked', String(modalDraft.muted))
+    })
+  }
+
+  const collapsedToggle = document.getElementById('sakana-toggle-collapsed')
+  if (collapsedToggle) {
+    collapsedToggle.addEventListener('change', () => {
+      modalDraft.collapsed = Boolean(collapsedToggle.checked)
+      collapsedToggle.setAttribute('aria-checked', String(modalDraft.collapsed))
+    })
+  }
+
+  const closeIconBtn = document.getElementById('sakana-modal-close-icon')
+  if (closeIconBtn) {
+    closeIconBtn.onclick = closeSettingsModal
   }
 
   const closeBtn = document.getElementById('sakana-setting-close-btn')
   if (closeBtn) {
-    closeBtn.onclick = function () {
-      const modalEl = document.getElementById('sakana-modal')
-      if (modalEl) {
-        modalEl.style.display = 'none'
-      }
-    }
+    closeBtn.onclick = closeSettingsModal
   }
 
-  const displaySelect = document.getElementById('displayMode')
-  if (displaySelect) {
-    displaySelect.value = userSettings.displayMode
+  const saveBtn = document.getElementById('sakana-setting-save-btn')
+  if (saveBtn) {
+    saveBtn.onclick = saveSettingsFromDraft
   }
 
   const dock = document.getElementById('dock')
