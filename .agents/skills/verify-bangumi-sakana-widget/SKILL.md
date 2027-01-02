@@ -57,7 +57,7 @@ Drive mapped features through the helper CLI or a browser tool (`agent-browser` 
     --evidence-dir "$EVIDENCE_DIR"
   ```
   Supported `<feature>` values: `mute-toggle`, `persistence-sync`, `settings-modal`, `all`.
-- **Live Bangumi (`bgm.tv`) browser verification:** See [`features/bangumi-live-browser-injection.md`](./features/bangumi-live-browser-injection.md) for injecting `index.user.js` on a real `bgm.tv` page and inspecting `#sakana-mute-btn` + `#sakana-widget audio`.
+- **Live Bangumi (`bgm.tv`) browser verification (Local Brave + Tampermonkey):** Local **Brave** already has Tampermonkey configured for the Bangumi plugins wired directly to the local outputs under `~/projects/plugins/` (including `~/projects/plugins/bangumi-sakana-widget/index.user.js`). For real-site debugging and visual verification, open `https://bgm.tv` in Brave to test changes live and capture real screenshots; see [`features/bangumi-live-browser-injection.md`](./features/bangumi-live-browser-injection.md) for the full checklist.
 
 ## Evidence
 
